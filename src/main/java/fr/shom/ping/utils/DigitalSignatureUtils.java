@@ -2,14 +2,8 @@ package fr.shom.ping.utils;
 
 import jakarta.xml.bind.DatatypeConverter;
 import org.apache.commons.io.FilenameUtils;
-import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
-import org.bouncycastle.asn1.x509.DigestInfo;
-import org.bouncycastle.operator.DefaultDigestAlgorithmIdentifierFinder;
-import org.bouncycastle.operator.DigestAlgorithmIdentifierFinder;
 
-import javax.crypto.Cipher;
 import java.io.FileInputStream;
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.security.*;
@@ -17,13 +11,11 @@ import java.security.cert.Certificate;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
-import java.util.Arrays;
 import java.util.Base64;
 
 // https://www.baeldung.com/java-digital-signature
 public class DigitalSignatureUtils {
 
-    private static final String CIPHER_TRANSFORMATION = "RSA/ECB/OAEPWITHSHA-256ANDMGF1PADDING";
     private static final String X509_CERTIFICATE_FINGERPRINT_HASH_ALGORITHM = "SHA-1";
 
     private DigitalSignatureUtils() {
@@ -33,14 +25,18 @@ public class DigitalSignatureUtils {
     public static PrivateKey getPrivateKey(String file, char[] password, String storeType, String alias) throws KeyStoreException, IOException, UnrecoverableKeyException, NoSuchAlgorithmException, CertificateException {
         final KeyStore keyStore = KeyStore.getInstance(storeType);
         final String safePath = Path.of(FilenameUtils.getFullPath(file), FilenameUtils.getName(file)).toString();
-        keyStore.load(new FileInputStream(safePath), password);
+        try (FileInputStream fis = new FileInputStream(safePath)) {
+            keyStore.load(fis, password);
+        }
         return (PrivateKey) keyStore.getKey(alias, password);
     }
 
     public static PublicKey getPublicKey(String file, char[] password, String storeType, String alias) throws KeyStoreException, IOException, CertificateException, NoSuchAlgorithmException {
         final KeyStore keyStore = KeyStore.getInstance(storeType);
         final String safePath = Path.of(FilenameUtils.getFullPath(file), FilenameUtils.getName(file)).toString();
-        keyStore.load(new FileInputStream(safePath), password);
+        try (FileInputStream fis = new FileInputStream(safePath)) {
+            keyStore.load(fis, password);
+        }
         final Certificate certificate = keyStore.getCertificate(alias);
         return certificate.getPublicKey();
     }
@@ -67,41 +63,6 @@ public class DigitalSignatureUtils {
         }
     }
 
-    public static byte[] signWithMessageDigestAndCipher(byte[] messageBytes, String hashingAlgorithm, PrivateKey privateKey) {
-        try {
-            final MessageDigest md = MessageDigest.getInstance(hashingAlgorithm);
-            byte[] messageHash = md.digest(messageBytes);
-            final DigestAlgorithmIdentifierFinder hashAlgorithmFinder = new DefaultDigestAlgorithmIdentifierFinder();
-            final AlgorithmIdentifier hashingAlgorithmIdentifier = hashAlgorithmFinder.find(hashingAlgorithm);
-            final DigestInfo digestInfo = new DigestInfo(hashingAlgorithmIdentifier, messageHash);
-            final byte[] hashToEncrypt = digestInfo.getEncoded();
-
-            final Cipher cipher = Cipher.getInstance(CIPHER_TRANSFORMATION);
-            cipher.init(Cipher.ENCRYPT_MODE, privateKey);
-            return cipher.doFinal(hashToEncrypt);
-        } catch (GeneralSecurityException | IOException exp) {
-            throw new SecurityException("Error during signature generation", exp);
-        }
-    }
-
-    public static boolean verifyWithMessageDigestAndCipher(byte[] messageBytes, String hashingAlgorithm, PublicKey publicKey, byte[] encryptedMessageHash) {
-        try {
-            final MessageDigest md = MessageDigest.getInstance(hashingAlgorithm);
-            final byte[] newMessageHash = md.digest(messageBytes);
-            final DigestAlgorithmIdentifierFinder hashAlgorithmFinder = new DefaultDigestAlgorithmIdentifierFinder();
-            final AlgorithmIdentifier hashingAlgorithmIdentifier = hashAlgorithmFinder.find(hashingAlgorithm);
-            final DigestInfo digestInfo = new DigestInfo(hashingAlgorithmIdentifier, newMessageHash);
-            final byte[] hashToEncrypt = digestInfo.getEncoded();
-
-            final Cipher cipher = Cipher.getInstance(CIPHER_TRANSFORMATION);
-            cipher.init(Cipher.DECRYPT_MODE, publicKey);
-            final byte[] decryptedMessageHash = cipher.doFinal(encryptedMessageHash);
-            return MessageDigest.isEqual(decryptedMessageHash, hashToEncrypt);
-        } catch (GeneralSecurityException | IOException exp) {
-            throw new SecurityException("Error during verifying", exp);
-        }
-    }
-
     public static byte[] hashFile(byte[] messageBytes, String hashingAlgorithm) {
         try {
             final MessageDigest md = MessageDigest.getInstance(hashingAlgorithm);
@@ -124,7 +85,7 @@ public class DigitalSignatureUtils {
     }
 
     /**
-     * Compute SHA-1 thumbprint (aka fingerprint) of X509 certificate (useful for
+     * Compute SHA-1 thumbprint (aka fingerprint) of X509 certificate
      * @param cert the X509 certificate we want to get thumbprint
      * @return the thumbprint of the certificate
      */

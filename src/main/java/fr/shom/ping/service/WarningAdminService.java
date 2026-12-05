@@ -30,6 +30,7 @@ import fr.shom.ping.model.enums.DiffusionNavtexEmergencyLevel;
 import fr.shom.ping.model.enums.S124v2OhiWarningType;
 import fr.shom.ping.model.enums.WarningReferenceCategoryEnum;
 import fr.shom.ping.model.enums.WarningStatus;
+import fr.shom.ping.model.enums.WarningType;
 import fr.shom.ping.model.mapper.WarningCreateDtoToWarningMapper;
 import fr.shom.ping.model.mapper.WarningToWarningAdminDetailDtoMapper;
 import fr.shom.ping.model.predicate.WarningAdminSearchCriteria;
@@ -67,6 +68,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.SortedSet;
@@ -1017,6 +1019,10 @@ public class WarningAdminService {
         Warning warning = repository.findById(id).orElseThrow(NotFoundException::new);
         Serie serie = warning.getSerie();
         ServiceUser approver = checkAndGetApprover(username, serie);
+        if (warning.getApprovalRequestedBy() != null
+            && Objects.equals(approver.getId(), warning.getApprovalRequestedBy().getId())) {
+            throw new ForbiddenException("Approver must be a different user than the approval requester");
+        }
         ServiceUser requester = warning.getApprovalRequestedBy() instanceof ServiceUser su ? su : null;
 
         if (warning.getStatus() == PENDING_APPROVAL) {
@@ -1053,6 +1059,10 @@ public class WarningAdminService {
         Warning warning = repository.findById(id).orElseThrow(NotFoundException::new);
         Serie serie = warning.getSerie();
         ServiceUser approver = checkAndGetApprover(username, serie);
+        if (warning.getApprovalRequestedBy() != null
+            && Objects.equals(approver.getId(), warning.getApprovalRequestedBy().getId())) {
+            throw new ForbiddenException("Approver must be a different user than the approval requester");
+        }
         ServiceUser requester = warning.getApprovalRequestedBy() instanceof ServiceUser su ? su : null;
         String sanitizedComment = comment.trim();
         Instant now = now();
@@ -1115,6 +1125,14 @@ public class WarningAdminService {
 
         if (!NavtexUtil.isConfigValid(warning.getNavtexConfig(), serie.getNavtexSource())) {
             throw new BadRequestException("Warning should have valid NAVTEX configuration");
+        }
+
+        if (serie.getType() != null && warning.getWarningHazardTypeGeneral() != null) {
+            try {
+                WarningType.fromSerieTypeAndWarningHazardTypeGeneral(serie.getType(), warning.getWarningHazardTypeGeneral());
+            } catch (IllegalArgumentException e) {
+                throw new BadRequestException("Incompatible SerieType and WarningHazardTypeGeneral");
+            }
         }
     }
 

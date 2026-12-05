@@ -120,7 +120,10 @@ mkdir -p "$DEST"/{postgres,archivos,volumenes,config}
 
 API_ENV="$PISAC_DIR/ping-api/.env"
 DB_ENV="$PISAC_DIR/ping-api/db/.env"
-PGUSUARIO=$(valor_env "$DB_ENV" POSTGRES_USER); PGUSUARIO="${PGUSUARIO:-ping-api}"
+PGUSUARIO=$(valor_env "$DB_ENV" POSTGRES_DBA_USER)
+# Rol administrativo del respaldo (superusuario, no lo usa la aplicacion). Si no existe, se usa el de la aplicacion.
+[[ -z "$PGUSUARIO" ]] && PGUSUARIO=$(valor_env "$DB_ENV" POSTGRES_USER)
+PGUSUARIO="${PGUSUARIO:-ping-api}"
 
 # --- 1. PostgreSQL -----------------------------------------------------------------------------
 log "1/5 PostgreSQL ($CONTENEDOR_DB, usuario $PGUSUARIO)"
@@ -227,8 +230,8 @@ fi
 {
   echo "Respaldo PISAC $FECHA en $(hostname)"
   echo "Cifrado: $CIFRADO_DESC"
-  echo "ping-api: $(git -C "$PISAC_DIR/ping-api" rev-parse --short HEAD 2>/dev/null || echo '?') ($(git -C "$PISAC_DIR/ping-api" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?'))"
-  echo "ping-web: $(git -C "$PISAC_DIR/ping-web" rev-parse --short HEAD 2>/dev/null || echo '?') ($(git -C "$PISAC_DIR/ping-web" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?'))"
+  echo "ping-api: $(git -c safe.directory='*' -C "$PISAC_DIR/ping-api" rev-parse --short HEAD 2>/dev/null || echo '?') ($(git -c safe.directory='*' -C "$PISAC_DIR/ping-api" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?'))"
+  echo "ping-web: $(git -c safe.directory='*' -C "$PISAC_DIR/ping-web" rev-parse --short HEAD 2>/dev/null || echo '?') ($(git -c safe.directory='*' -C "$PISAC_DIR/ping-web" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?'))"
   echo "Bases: ${BASES[*]}"
   echo; echo "Contenedores:"; docker ps -a --format '  {{.Names}}  {{.Image}}  {{.Status}}'
   echo; echo "Contenido:"; (cd "$DEST" && find . -type f ! -name MANIFIESTO.txt -exec du -h {} + | sort -k2)

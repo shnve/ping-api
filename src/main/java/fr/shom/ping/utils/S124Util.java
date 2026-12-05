@@ -46,14 +46,8 @@ import static java.util.stream.Collectors.toUnmodifiableList;
 public final class S124Util {
     public static final String DEFAULT_LANGUAGE = "es";
     public static final String INTERNATIONAL_LANGUAGE = "en";
-    private static final GMLWriter GML_WRITER;
     private static final String SRS_NAME = "EPSG:3857";
     private static final String NUM_ARC = "1";
-
-    static {
-        GML_WRITER = new GMLWriter();
-        GML_WRITER.setSrsName(SRS_NAME);
-    }
 
     private S124Util() {
     }
@@ -200,11 +194,13 @@ public final class S124Util {
 
     private static List<S124Geometry> handleGeometries(Set<Feature> geometries) {
         List<S124Geometry> s124Geometries = new ArrayList<>();
+        GMLWriter gmlWriter = new GMLWriter();
+        gmlWriter.setSrsName(SRS_NAME);
         geometries.forEach(feature -> {
             Geometry geometry = feature.getGeometry();
             if (geometry instanceof Point) {
                 S100PointProperty s100PointProperty = S100PointProperty.builder()
-                    .point(GML_WRITER.write(geometry))
+                    .point(gmlWriter.write(geometry))
                     .build();
                 s124Geometries.add(S124Geometry.builder().pointProperty(s100PointProperty).build());
             } else if (geometry instanceof Polygon || geometry instanceof MultiPolygon) {
@@ -230,13 +226,13 @@ public final class S124Util {
                     }
                 } else {
                     s100SurfaceProperty = S100SurfaceProperty.builder()
-                        .surface(GML_WRITER.write(geometry))
+                        .surface(gmlWriter.write(geometry))
                         .build();
                 }
                 s124Geometries.add(S124Geometry.builder().surfaceProperty(s100SurfaceProperty).build());
             } else if (geometry instanceof LineString) {
                 S100CurveProperty s100CurveProperty = S100CurveProperty.builder()
-                    .curve(GML_WRITER.write(geometry))
+                    .curve(gmlWriter.write(geometry))
                     .build();
                 s124Geometries.add(S124Geometry.builder().curveProperty(s100CurveProperty).build());
             }

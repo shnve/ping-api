@@ -95,6 +95,8 @@ public class WarningAdminDetailDto extends AbstractWarningDetailDto {
 
     private String rejectionComment;
 
+    private UUID approvalRequestedById;
+
     private LastUpdateUserDto approvalRequestedBy;
 
     private Instant approvalRequestedAt;
@@ -178,6 +180,7 @@ public class WarningAdminDetailDto extends AbstractWarningDetailDto {
         approvalRequestedAt = warning.getApprovalRequestedAt();
         approvedAt = warning.getApprovedAt();
         if (warning.getApprovalRequestedBy() != null) {
+            approvalRequestedById = warning.getApprovalRequestedBy().getId();
             approvalRequestedBy = new LastUpdateUserDto();
             approvalRequestedBy.setFirstname(warning.getApprovalRequestedBy().getFirstname());
             approvalRequestedBy.setLastname(warning.getApprovalRequestedBy().getLastname());

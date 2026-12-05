@@ -104,7 +104,6 @@ import static java.util.Optional.ofNullable;
 @Component
 public final class S124v2Util {
     public static final String DEFAULT_LANGUAGE = "es";
-    private static final CustomGMLWriter GML_WRITER;
     public static final String SRS_NAME = "http://www.opengis.net/def/crs/EPSG/0/4326";
     private static final String DATASET_FILE_IDENTIFIER = "ID_FILE_SEE_SECOM.xml";
     private static final String DATASET_TOPIC_CATEGORY = S100TopicCategoryCode.TRANSPORTATION.getCode();
@@ -113,8 +112,6 @@ public final class S124v2Util {
     private static final XmlMapper XML_MAPPER;
 
     static {
-        GML_WRITER = new CustomGMLWriter();
-        GML_WRITER.setSrsName(SRS_NAME);
         XML_MAPPER = new XmlMapper();
         XML_MAPPER.registerModule(new JavaTimeModule()).configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
 
@@ -491,7 +488,6 @@ public final class S124v2Util {
 
     private static void buildGeometry(String partId, Integer position, Feature feature, List<S124v2Geometry> s124Geometries) throws ServiceException {
         String geometryId = formatGeometryId(partId, position);
-        GML_WRITER.setCustomAttributes(Map.of("gml:id", geometryId));
         Geometry geometry = feature.getGeometry();
         final Point point;
         if (geometry instanceof Point) {

@@ -249,4 +249,48 @@ class WarningApprovalWorkflowTest {
         assertThat(sql.toString())
             .contains("AND (w.status = :status OR (w.status = 'PUBLISHED' AND w.cancellation_requested = TRUE))");
     }
+
+    @Test
+    void selfApprovalIsForbiddenEvenWhenUserHoldsBothOperatorAndApproverRoles() {
+        ServiceUser dualRoleUser = ServiceUser.builder()
+            .id(UUID.randomUUID())
+            .email("oficial.dual@shn.gob.ve")
+            .firstname("Luis")
+            .lastname("Guardia")
+            .status(UserStatus.ENABLED)
+            .service(serie.getMaritimeService())
+            .roles(Set.of(
+                ServiceUserRole.builder().serviceId(serviceId).serviceRole(ServiceRole.SERVICE_OPERATOR).build(),
+                ServiceUserRole.builder().serviceId(serviceId).serviceRole(ServiceRole.SERVICE_APPROVER).build()
+            ))
+            .build();
+
+        Warning draft = buildValidWarning(WarningStatus.DRAFT);
+        when(warningRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
+        when(warningRepository.save(any(Warning.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(proUserService.findByEmail("oficial.dual@shn.gob.ve")).thenReturn(dualRoleUser);
+
+        // Solicita aprobación con éxito, pero NO puede aprobar su propia solicitud (regla de 2 usuarios distintos)
+        warningAdminService.requestApproval(draft.getId(), "oficial.dual@shn.gob.ve");
+        assertThat(draft.getStatus()).isEqualTo(WarningStatus.PENDING_APPROVAL);
+
+        assertThatThrownBy(() -> warningAdminService.approve(draft.getId(), "oficial.dual@shn.gob.ve"))
+            .isInstanceOf(ForbiddenException.class)
+            .hasMessageContaining("different user");
+        assertThat(draft.getStatus()).isEqualTo(WarningStatus.PENDING_APPROVAL);
+
+        // Tampoco puede auto-aprobar una solicitud de cancelación iniciada por él mismo
+        Warning published = buildValidWarning(WarningStatus.PUBLISHED);
+        published.setWarningNumber(22);
+        published.setYear(2026);
+        when(warningRepository.findById(published.getId())).thenReturn(Optional.of(published));
+
+        warningAdminService.requestCancellation(published.getId(), "Fin de evento", "oficial.dual@shn.gob.ve");
+        assertThat(published.getCancellationRequested()).isTrue();
+
+        assertThatThrownBy(() -> warningAdminService.approve(published.getId(), "oficial.dual@shn.gob.ve"))
+            .isInstanceOf(ForbiddenException.class)
+            .hasMessageContaining("different user");
+        assertThat(published.getStatus()).isEqualTo(WarningStatus.PUBLISHED);
+    }
 }

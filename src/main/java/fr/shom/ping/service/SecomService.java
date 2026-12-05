@@ -20,6 +20,7 @@ import fr.shom.ping.utils.S124FeatureCatalogue;
 import fr.shom.ping.utils.S124DownloadUtil;
 import fr.shom.ping.utils.S124v2Util;
 import fr.shom.ping.utils.ZipUtil;
+import jakarta.xml.bind.DatatypeConverter;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -42,9 +43,11 @@ import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Predicate;
@@ -82,42 +85,29 @@ import static org.springframework.util.StringUtils.cleanPath;
 @Service
 public class SecomService {
 
-    public static final String SECOM_HASH_ALGORITHM = "SHA-256";
-    public static final String SECOM_SIGNING_ALGORITHM = "SHA256withDSA";
+    public static final String SECOM_SIGNING_ALGORITHM = "SHA384withECDSA";
 
-    public static final String S100_HASH_ALGORITHM = "SHA-384";
     public static final String S100_SIGNING_ALGORITHM = "SHA384withECDSA";
 
     private static final String KEY_STORE_TYPE = "JKS";
 
     private static final String FILE_PREFIX = "file:";
 
-    private static final XssSanitizerService XSS_SANITIZER_SERVICE = new XssSanitizerService();
-
-    private static final String DATASET_IDENTIFIER_FORMAT = "124%s%s%s%s%s";
-
     private static final String DATASET_FILE_NAME_FORMAT = "%s.gml";
-
-    private static final String DEFAULT_S124_ID = "X";
 
     private static final String DEFAULT_LANG_IDENTIFIER_ES = "S";
 
     private static final String DEFAULT_LANG_IDENTIFIER_EN = "E";
-    public static final String ZIP_SHA_256_EXT = ".sha256";
-    public static final String DATASET_SHA_384_EXT = ".sha384";
     public static final String SIGN_EXT = ".SIGN";
     public static final String SIGN_HEX_EXT = ".SIGN.hex";
     public static final String CATALOG_XML_FILENAME = "CATALOG.XML";
+    public static final String CATALOG_SIGN_FILENAME = "CATALOG.SIGN";
     public static final String ZIP_EXT = ".ZIP";
     public static final String ZIP_BASE_64_EXT = ".ZIP.base64";
     public static final String PROTECTION_SCHEME = "SECOM";
-    public static final DigitalSignatureAlgorithmEnum SECOM_DIGITAL_SIGNATURE_ALGORITHM = DigitalSignatureAlgorithmEnum.DSA;
+    public static final DigitalSignatureAlgorithmEnum SECOM_DIGITAL_SIGNATURE_ALGORITHM = DigitalSignatureAlgorithmEnum.SHA2_384_WITH_ECDSA;
 
     private final PingProperties pingProperties;
-
-    private PrivateKey signingPrivateKey;
-
-    private PublicKey signingPublicKey;
 
     private final S124v2Util s124v2Util;
 
@@ -193,15 +183,36 @@ public class SecomService {
         FileUtils.deleteDirectory(workingDir.toFile());
     }
 
-    public void loadPrivateKey(String alias) throws KeyStoreException, IOException, CertificateException, NoSuchAlgorithmException, UnrecoverableKeyException {
-        final PingProperties.KeyStoreConfiguration trustStoreConfiguration = pingProperties.getKeystore();
-        final char[] password = trustStoreConfiguration.getPassword().toCharArray();
-        signingPrivateKey = (PrivateKey) buildKeystore().getKey(alias, password);
+    public String resolveS100SigningAlgorithm() {
+        return Optional.ofNullable(pingProperties.getKeystore())
+            .map(PingProperties.KeyStoreConfiguration::getS100)
+            .map(PingProperties.S100CertificateConfiguration::getSigningAlgorithm)
+            .filter(StringUtils::isNotBlank)
+            .orElse(S100_SIGNING_ALGORITHM);
     }
 
-    public void loadPublicKey(String alias) throws KeyStoreException, IOException, CertificateException, NoSuchAlgorithmException {
-        final Certificate certificate = buildKeystore().getCertificate(alias);
-        signingPublicKey = certificate.getPublicKey();
+    public DigitalSignatureAlgorithmEnum resolveSecomDigitalSignatureAlgorithm() {
+        final String configured = Optional.ofNullable(pingProperties.getKeystore())
+            .map(PingProperties.KeyStoreConfiguration::getSecom)
+            .map(PingProperties.SECOMCertificateConfiguration::getDigitalSignatureAlgorithm)
+            .filter(StringUtils::isNotBlank)
+            .orElse(SECOM_DIGITAL_SIGNATURE_ALGORITHM.name());
+        try {
+            return DigitalSignatureAlgorithmEnum.valueOf(configured.trim().toUpperCase().replace('-', '_'));
+        } catch (IllegalArgumentException ignored) {
+            final DigitalSignatureAlgorithmEnum byValue = DigitalSignatureAlgorithmEnum.fromValue(configured.trim());
+            if (byValue != null) {
+                return byValue;
+            }
+            throw new SecomException("Unsupported SECOM digital signature algorithm: " + configured);
+        }
+    }
+
+    public boolean resolveSecomCompressionFlag() {
+        return Optional.ofNullable(pingProperties.getKeystore())
+            .map(PingProperties.KeyStoreConfiguration::getSecom)
+            .map(PingProperties.SECOMCertificateConfiguration::isCompressionFlag)
+            .orElse(false);
     }
 
     public String getShomCertificateContent() throws ServiceException {
@@ -292,74 +303,39 @@ public class SecomService {
         return new ClassPathResource(safePath).getInputStream();
     }
 
-    public File createSignatureFilesWithHex(File sourceFile, File targetFolder, String alias, String signingAlgorithm, String hashAlgorithm,
-        String controlFileExtension) {
-        return createSignatureFiles(sourceFile, targetFolder, true, alias, signingAlgorithm, hashAlgorithm, controlFileExtension);
-    }
-
-    public File createSignatureFilesWithoutHex(File sourceFile, File targetFolder, String alias, String signingAlgorithm, String hashAlgorithm,
-        String controlFileExtension) {
-        return createSignatureFiles(sourceFile, targetFolder, false, alias, signingAlgorithm, hashAlgorithm, controlFileExtension);
-    }
-
-    public File createSignatureFiles(File sourceFile, File targetFolder, boolean generateHexFromSignature, String alias, String signingAlgorithm,
-        String hashAlgorithm, String controlFileExtension) {
-        // (1) load private and public keys
+    /**
+     * Firma directamente los bytes del archivo origen con el algoritmo JCA indicado (sin doble hash intermedio)
+     * y verifica inmediatamente la firma generada contra su certificado público.
+     */
+    public byte[] signFileDirectly(File sourceFile, String alias, String signingAlgorithm) {
+        final PrivateKey privateKey;
+        final PublicKey publicKey;
         try {
-            loadPrivateKey(alias);
+            final KeyStore keyStore = buildKeystore();
+            final char[] password = pingProperties.getKeystore().getPassword().toCharArray();
+            privateKey = (PrivateKey) keyStore.getKey(alias, password);
+            final Certificate certificate = keyStore.getCertificate(alias);
+            if (privateKey == null || certificate == null) {
+                throw new SecomException("Key or certificate not found in keystore for alias: " + alias);
+            }
+            publicKey = certificate.getPublicKey();
         } catch (KeyStoreException | IOException | CertificateException | NoSuchAlgorithmException | UnrecoverableKeyException e) {
-            throw new SecomException("Failed to load private key", e);
+            throw new SecomException("Failed to load signing credentials for alias " + alias, e);
         }
 
+        final byte[] fileBytes;
         try {
-            loadPublicKey(alias);
-        } catch (KeyStoreException | IOException | CertificateException | NoSuchAlgorithmException e) {
-            throw new SecomException("Failed to load public key", e);
-        }
-
-        // (2) create file sum control and save it as .<controlFileExtension> file
-        final String baseName = FilenameUtils.getBaseName(sourceFile.toPath().toString());
-        final Path targetFolderPath = targetFolder.toPath();
-        final String targetFolderFullPath = Path.of(FilenameUtils.getFullPath(targetFolderPath.toString()),
-            FilenameUtils.getName(targetFolderPath.toString())).toString();
-        final File sumControlFile = Paths.get(targetFolderFullPath, baseName + controlFileExtension).toFile();
-        try {
-            generateSumControlFile(sourceFile, sumControlFile, hashAlgorithm);
+            fileBytes = Files.readAllBytes(sourceFile.toPath());
         } catch (IOException e) {
-            throw new SecomException("Failed to generate sum control file from " + sourceFile, e);
+            throw new SecomException("Failed to read file to sign: " + sourceFile, e);
         }
 
-        // (3) sign sum control .controlFileExtension file and produce .SIGN file
-        final File signatureFile = Paths.get(targetFolderFullPath, baseName + SIGN_EXT).toFile();
-        try {
-            generateSumControlSignatureFile(sumControlFile, signatureFile, signingPrivateKey, signingAlgorithm);
-        } catch (IOException e) {
-            throw new SecomException("Failed to sign sum control file " + sumControlFile, e);
-        }
-
-        // (4) verify produced signature
-        final boolean signatureOk;
-        try {
-            signatureOk = verifySignature(sumControlFile, signatureFile, signingAlgorithm);
-        } catch (IOException e) {
-            throw new SecomException("Failed to verify signature " + signatureFile + " with " + sumControlFile, e);
-        }
+        final byte[] signatureBytes = DigitalSignatureUtils.sign(fileBytes, signingAlgorithm, privateKey);
+        final boolean signatureOk = DigitalSignatureUtils.verify(fileBytes, signingAlgorithm, publicKey, signatureBytes);
         if (!signatureOk) {
-            throw new SecomException("Signature verification failed");
+            throw new SecomException("Signature verification failed for " + sourceFile);
         }
-
-        // (5) generate hexadecimal version of .SIGN file
-        if (!generateHexFromSignature) {
-            return signatureFile;
-        }
-
-        final File signatureFileToHex = Paths.get(targetFolderFullPath, baseName + SIGN_HEX_EXT).toFile();
-        try {
-            generateHexFile(signatureFile, signatureFileToHex);
-        } catch (IOException e) {
-            throw new SecomException("Failed to generate hex file from " + signatureFile, e);
-        }
-        return signatureFileToHex;
+        return signatureBytes;
     }
 
     public void clean(Path directory) {
@@ -370,37 +346,9 @@ public class SecomService {
         }
     }
 
-    private static byte[] createSumControl(File sourceFile, String hashAlgorithm) throws IOException {
-        final byte[] messageBytes = Files.readAllBytes(sourceFile.toPath());
-        return DigitalSignatureUtils.hashFile(messageBytes, hashAlgorithm);
-    }
-
-    private static void generateSumControlFile(File sourceFile, File targetFile, String hashAlgorithm) throws IOException {
-        final byte[] fileSumControl = createSumControl(sourceFile, hashAlgorithm);
-        FileUtils.writeByteArrayToFile(targetFile, fileSumControl);
-    }
-
     public static void encodeBase64(File sourceFile, File targetFile) throws IOException {
         byte[] encodedFileBytes = Base64.getEncoder().encode(Files.readAllBytes(sourceFile.toPath()));
         FileUtils.writeByteArrayToFile(targetFile, encodedFileBytes);
-    }
-
-    private static void generateSumControlSignatureFile(File sourceFile, File targetFile, PrivateKey signingKey, String signingAlgorithm) throws IOException {
-        final byte[] message = FileUtils.readFileToByteArray(sourceFile);
-        final byte[] signature = DigitalSignatureUtils.sign(message, signingAlgorithm, signingKey);
-        FileUtils.writeByteArrayToFile(targetFile, signature);
-    }
-
-    private static void generateHexFile(File sourceFile, File targetFile) throws IOException {
-        final byte[] message = FileUtils.readFileToByteArray(sourceFile);
-        final String hexContent = DigitalSignatureUtils.bytesToHex(message);
-        FileUtils.writeStringToFile(targetFile, hexContent, Charset.defaultCharset());
-    }
-
-    private boolean verifySignature(File fileNotSigned, File fileSigned, String signingAlgorithm) throws IOException {
-        final byte[] messageNotSigned = FileUtils.readFileToByteArray(fileNotSigned);
-        final byte[] messageSigned = FileUtils.readFileToByteArray(fileSigned);
-        return DigitalSignatureUtils.verify(messageNotSigned, signingAlgorithm, signingPublicKey, messageSigned);
     }
 
     private static void createS100DirectoriesIfNotExists(Path... s100DirPath) throws ServiceException {
@@ -489,14 +437,10 @@ public class SecomService {
                 throw new S124Exception("Failed to generate GML dataset file " + e.getMessage());
             }
 
-            // (2) sign dataset file
-            final File targetFolderForDatasetSignatureGeneration = Path.of(FilenameUtils.getFullPath(datasetFile.toString())).toFile();
-            final File datasetSignatureFile =
-                createSignatureFilesWithHex(
-                    datasetFile.toFile(), targetFolderForDatasetSignatureGeneration, getShomAlias(),
-                    S100_SIGNING_ALGORITHM, S100_HASH_ALGORITHM, DATASET_SHA_384_EXT
-                );
-            final String signature = readFile(datasetSignatureFile);
+            // (2) sign dataset file directly (S-100 Part 15: Base64 of raw ASN.1 DER signature over .gml bytes)
+            final String s100SigningAlgorithm = resolveS100SigningAlgorithm();
+            final byte[] datasetSignatureBytes = signFileDirectly(datasetFile.toFile(), getShomAlias(), s100SigningAlgorithm);
+            final String datasetSignatureBase64 = Base64.getEncoder().encodeToString(datasetSignatureBytes);
 
             // (3) build catalog exchange set (generate content, including certificate, save it as file)
             final Path ihoProducerCodeDirPath = Path.of(cleanPath(Path.of(targetFolder, ihoProducerFolderName).toString()));
@@ -504,6 +448,7 @@ public class SecomService {
             final Path exchangeSetRootDirPath = Path.of(warningNumberYearDirPath.toString(), datasetIdentifier);
             final Path s100RootDirPath = Path.of(cleanPath(Path.of(exchangeSetRootDirPath.toString(), pingProperties.getS100RootFolderName()).toString()));
             final Path catalogFile = Path.of(s100RootDirPath.toString(), CATALOG_XML_FILENAME);
+            final Path catalogSignFile = Path.of(s100RootDirPath.toString(), CATALOG_SIGN_FILENAME);
 
             final String shomCertificate;
             try {
@@ -522,34 +467,28 @@ public class SecomService {
             }
 
             final String datasetFileRelativePath =
-                "file:/" + datasetFile.toString().substring(datasetFile.toString().indexOf(pingProperties.getS124FolderName()))
-                    .replaceAll("\\\\", "/");
+                "file:/" + s100RootDirPath.relativize(datasetFile).toString().replace('\\', '/');
 
             try {
                 s100Util.generateCatalogExchangeSetFile(catalogFile.toFile(), getShomAlias(), shomCertificate, getS100CaAlias(), caCertificate,
-                    LocalDate.now(), singletonList(datasetFileRelativePath), signature, pingProperties.getShomOrganizationInfo());
+                    LocalDate.now(ZoneOffset.UTC), singletonList(datasetFileRelativePath), datasetSignatureBase64, pingProperties.getShomOrganizationInfo());
             } catch (ServiceException e) {
                 log.error("Failed to generate exchange set xml catalog {}", catalogFile, e);
                 throw new SecomException("Failed to generate exchange set xml catalog " + catalogFile, e);
             }
 
-            // (4) sign catalog file
-            final File targetFolderForCatalogSignatureGeneration = Path.of(FilenameUtils.getFullPath(catalogFile.toString())).toFile();
-            createSignatureFilesWithoutHex(
-                catalogFile.toFile(), targetFolderForCatalogSignatureGeneration, getShomAlias(),
-                S100_SIGNING_ALGORITHM, S100_HASH_ALGORITHM, DATASET_SHA_384_EXT
-            );
+            // (4) sign CATALOG.XML directly and write CATALOG.SIGN (StandaloneDigitalSignature XML per S-100 Part 15)
+            final byte[] catalogSignatureBytes = signFileDirectly(catalogFile.toFile(), getShomAlias(), s100SigningAlgorithm);
+            final String catalogSignatureBase64 = Base64.getEncoder().encodeToString(catalogSignatureBytes);
+            try {
+                s100Util.generateCatalogStandaloneSignatureFile(catalogSignFile.toFile(), CATALOG_XML_FILENAME,
+                    getShomAlias(), shomCertificate, getS100CaAlias(), caCertificate, catalogSignatureBase64);
+            } catch (ServiceException e) {
+                log.error("Failed to generate CATALOG.SIGN standalone signature {}", catalogSignFile, e);
+                throw new SecomException("Failed to generate CATALOG.SIGN standalone signature " + catalogSignFile, e);
+            }
 
-            // (5) remove unnecessary files we don't want to be in zip file
-            // CATALOG.sha384
-            // S-124/DATASET_FILES/
-            //                      124IHOTESTZ100624E.SIGN
-            //                      124IHOTESTZ100624E.SIGN.hex
-            //                      124IHOTESTZ100624E.sha384
-            cleanCatalogFiles(catalogFile, targetFolderForCatalogSignatureGeneration);
-            cleanDatasetFiles(datasetFile);
-
-            // (6) create ZIP file (for example: of 124FR01OHIS12412323E/ and 124FR01OHIS12412323F/)
+            // (5) create ZIP file (for example: of 124VE00C000126E/ and 124VE00C000126S/)
             final Path zipFile = Path.of(exchangeSetRootDirPath.toString(), datasetIdentifier + ZIP_EXT);
             try {
                 ZipUtil.zipDirectory(s100RootDirPath.toString(), zipFile.toString(), pingProperties.getS100RootFolderName());
@@ -558,7 +497,7 @@ public class SecomService {
                 throw new SecomException("Failed to zip directory " + s100RootDirPath, e);
             }
 
-            // (7) encode zip file to base64
+            // (6) encode zip file to base64
             final File zipHashFile = Path.of(exchangeSetRootDirPath.toString(), datasetIdentifier + ZIP_BASE_64_EXT).toFile();
             try {
                 encodeBase64(zipFile.toFile(), zipHashFile);
@@ -567,14 +506,18 @@ public class SecomService {
                 throw new SecomException("Failed to encode zip file to base64 " + zipFile, e);
             }
 
-            // (8) sign zip file
-            final File targetFolderForZipSignatureGeneration = Path.of(FilenameUtils.getFullPath(zipFile.toString())).toFile();
-            createSignatureFilesWithHex(
-                zipFile.toFile(), targetFolderForZipSignatureGeneration, getSecomAlias(),
-                SECOM_SIGNING_ALGORITHM, SECOM_HASH_ALGORITHM, ZIP_SHA_256_EXT
-            );
+            // (7) sign raw .ZIP bytes directly per IEC 63173-2 (SECOM DigitalSignatureBearer) and store Hex signature
+            final DigitalSignatureAlgorithmEnum secomAlgorithm = resolveSecomDigitalSignatureAlgorithm();
+            final byte[] zipSignatureBytes = signFileDirectly(zipFile.toFile(), getSecomAlias(), secomAlgorithm.getValue());
+            final File zipSignatureHexFile = Path.of(exchangeSetRootDirPath.toString(), datasetIdentifier + SIGN_HEX_EXT).toFile();
+            try {
+                FileUtils.writeStringToFile(zipSignatureHexFile, DatatypeConverter.printHexBinary(zipSignatureBytes), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                log.error("Failed to write SECOM hex signature file {}", zipSignatureHexFile, e);
+                throw new SecomException("Failed to write SECOM hex signature file " + zipSignatureHexFile, e);
+            }
 
-            // (9) delete S100_ROOT/ directory
+            // (8) delete S100_ROOT/ directory
             clean(s100RootDirPath);
         });
     }
@@ -582,42 +525,6 @@ public class SecomService {
     private static String buildDatasetIdentifier(Warning warning, String ihoProducerFolderName, String langIdentifier) {
         // PISAC: una sola fuente para el nombre del paquete (ver S124ExchangeSetLocator)
         return S124ExchangeSetLocator.buildDatasetIdentifier(warning, ihoProducerFolderName, langIdentifier);
-    }
-
-    private static void cleanCatalogFiles(Path catalogFile, File targetFolderForCatalogSignatureGeneration) {
-        final String baseName = FilenameUtils.getBaseName(catalogFile.toString());
-        final Path targetFolderPath = targetFolderForCatalogSignatureGeneration.toPath();
-        final String targetFolderFullPath = Path.of(FilenameUtils.getFullPath(targetFolderPath.toString()),
-            FilenameUtils.getName(targetFolderPath.toString())).toString();
-        final File catalogSumControlFile = Paths.get(targetFolderFullPath, baseName + DATASET_SHA_384_EXT).toFile();
-        try {
-            FileUtils.delete(catalogSumControlFile);
-        } catch (IOException e) {
-            log.error("Failed to delete file {}", catalogFile, e);
-            throw new SecomException("Failed to delete file " + catalogFile, e);
-        }
-    }
-
-    private static void cleanDatasetFiles(Path datasetFile) {
-        final String targetFolderFullPath = FilenameUtils.getFullPath(datasetFile.toString());
-        final String baseName = FilenameUtils.getBaseName(datasetFile.toString());
-        final File datasetSumControlFile = Paths.get(targetFolderFullPath, baseName + DATASET_SHA_384_EXT).toFile();
-        delete(datasetSumControlFile);
-
-        final File datasetSignFile = Paths.get(targetFolderFullPath, baseName + SIGN_EXT).toFile();
-        delete(datasetSignFile);
-
-        final File datasetSignHexFile = Paths.get(targetFolderFullPath, baseName + SIGN_HEX_EXT).toFile();
-        delete(datasetSignHexFile);
-    }
-
-    private static void delete(File file) {
-        try {
-            FileUtils.delete(file);
-        } catch (IOException e) {
-            log.error("Failed to delete file {}", file, e);
-            throw new SecomException("Failed to delete file " + file, e);
-        }
     }
 
     public GetResponseObjectDto getResponseObject(String serviceInstanceId, SecomGetResponseObjectSearchCriteria searchCriteria)
@@ -641,7 +548,7 @@ public class SecomService {
         final List<DataResponseObject> allObjectsReturned = getDataObjects(warnings, serviceInstanceId);
 
         // filter list to remove AN with errors (i.e. zip or signature not found)
-        final Predicate<DataResponseObject> dataResponseObjectPredicateWithError = o -> new String(o.getData()).startsWith("ERROR");
+        final Predicate<DataResponseObject> dataResponseObjectPredicateWithError = SecomService::hasExchangeSetLoadError;
         final List<DataResponseObject> objectsReturned = allObjectsReturned.stream()
             .filter(dataResponseObjectPredicateWithError.negate())
             .toList();
@@ -656,7 +563,7 @@ public class SecomService {
         paginationObject.setMaxItemsPerPage(pingProperties.getSecomPageSizeMax());
         // must always be set to the total number of warning in force in the instance service
         final int totalItems = searchCriteria.getDataReference() != null ?
-            1 : warningRepository.countByStatusAndSerie(PUBLISHED, getSerieFromServiceInstanceId(serviceInstanceId));
+            objectsReturned.size() : warningRepository.countByStatusAndSerie(PUBLISHED, getSerieFromServiceInstanceId(serviceInstanceId));
         paginationObject.setTotalItems(totalItems);
 
         final GetResponseObjectDto responseObject = new GetResponseObjectDto();
@@ -665,10 +572,39 @@ public class SecomService {
 
         // send the list of AN
         responseObject.setResponseText(
-            errorsFound.isEmpty() ? null : errorsFound.stream().map(DataResponseObject::getData).map(String::new).collect(Collectors.joining(";"))
+            errorsFound.isEmpty() ? null : errorsFound.stream().map(SecomService::extractExchangeSetErrorText).collect(Collectors.joining(";"))
         );
 
         return responseObject;
+    }
+
+    private static boolean hasExchangeSetLoadError(DataResponseObject obj) {
+        if (obj == null || startsWithErrorBytes(obj.getData())) {
+            return true;
+        }
+        final String sig = Optional.ofNullable(obj.getExchangeMetadata())
+            .map(SECOM_ExchangeMetadataObject::getDigitalSignatureValue)
+            .map(DigitalSignatureValue::getDigitalSignature)
+            .orElse(null);
+        return StringUtils.isBlank(sig) || sig.startsWith("ERROR");
+    }
+
+    private static boolean startsWithErrorBytes(byte[] data) {
+        return data == null
+            || (data.length >= 5 && data[0] == 'E' && data[1] == 'R' && data[2] == 'R' && data[3] == 'O' && data[4] == 'R');
+    }
+
+    private static String extractExchangeSetErrorText(DataResponseObject obj) {
+        if (obj == null) {
+            return "ERROR";
+        }
+        if (startsWithErrorBytes(obj.getData())) {
+            return obj.getData() == null ? "ERROR" : new String(obj.getData(), StandardCharsets.UTF_8);
+        }
+        return Optional.ofNullable(obj.getExchangeMetadata())
+            .map(SECOM_ExchangeMetadataObject::getDigitalSignatureValue)
+            .map(DigitalSignatureValue::getDigitalSignature)
+            .orElse("ERROR");
     }
 
     private List<DataResponseObject> getDataObjects(List<Warning> warnings, String serviceInstanceId) {
@@ -680,22 +616,22 @@ public class SecomService {
 
             // Create a digital signature value
             final DigitalSignatureValue digitalSignatureValue = new DigitalSignatureValue();
-            digitalSignatureValue.setPublicRootCertificateThumbprint(getRootCertificateThumbprint(getSecomCaAlias()));     // ping_root thumbprint
-            digitalSignatureValue.setPublicCertificate(getPingSecomCertificatePublicKey());               // ping_secom certificate public key
+            digitalSignatureValue.setPublicRootCertificateThumbprint(getRootCertificateThumbprint(getSecomCaAlias()));     // secom_root SHA-1 thumbprint
+            digitalSignatureValue.setPublicCertificate(getPingSecomCertificateContent());                                  // ping_secom full X.509 certificate (Base64)
             try {
-                digitalSignatureValue.setDigitalSignature(getEchangeSetSignHexData(warning, lang));       // ping_secom control signature sum hex
+                digitalSignatureValue.setDigitalSignature(getEchangeSetSignHexData(warning, lang));                        // ping_secom signature Hex over .ZIP
             } catch (SecomException e) {
                 digitalSignatureValue.setDigitalSignature(errorMsg);
-                log.error("Failed to get digital has signature for warning {} with id {}", warning.formattedWarningFullNumber(), warning.getId(), e);
+                log.error("Failed to get digital signature for warning {} with id {}", warning.formattedWarningFullNumber(), warning.getId(), e);
             }
 
             // Create SECOM exchange metadata
             final SECOM_ExchangeMetadataObject exchangeMetadata = new SECOM_ExchangeMetadataObject();
             exchangeMetadata.setDataProtection(Boolean.FALSE);
             exchangeMetadata.setProtectionScheme(PROTECTION_SCHEME);
-            exchangeMetadata.setDigitalSignatureReference(SECOM_DIGITAL_SIGNATURE_ALGORITHM);
+            exchangeMetadata.setDigitalSignatureReference(resolveSecomDigitalSignatureAlgorithm());
             exchangeMetadata.setDigitalSignatureValue(digitalSignatureValue);
-            exchangeMetadata.setCompressionFlag(Boolean.TRUE);
+            exchangeMetadata.setCompressionFlag(resolveSecomCompressionFlag());
 
             // Create a digital signature value
             final DataResponseObject dataResponseObject = new DataResponseObject();
@@ -790,7 +726,7 @@ public class SecomService {
 
         final Serie serieFound = getSerieFromServiceInstanceId(serviceInstanceId);
 
-        if (found.getSerie().getId() != serieFound.getId()) {
+        if (!Objects.equals(found.getSerie().getId(), serieFound.getId())) {
             throw new BadRequestException("serie " + serieFound.getName() + " found from serviceInstanceId " + serviceInstanceId + " does not match warning " +
                 "serie " + found.getSerie().getName());
         }
@@ -847,11 +783,11 @@ public class SecomService {
         }
     }
 
-    private String getPingSecomCertificatePublicKey() {
+    private String getPingSecomCertificateContent() {
         try {
-            return DigitalSignatureUtils.getPublicKey(getCertificate(getSecomAlias()));
-        } catch (CertificateException | KeyStoreException | IOException | NoSuchAlgorithmException e) {
-            throw new SecomException("Failed to get certificate public key with alias " + getSecomAlias(), e);
+            return getCertificateContent(getSecomAlias());
+        } catch (ServiceException e) {
+            throw new SecomException("Failed to get X.509 certificate content with alias " + getSecomAlias(), e);
         }
     }
 }

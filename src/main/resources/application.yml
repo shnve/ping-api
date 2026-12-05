@@ -273,11 +273,14 @@ ping:
     type: ${KEYSTORE_TYPE:JKS}
     password: ${KEYSTORE_PASSWORD:CHANGE_ME}
     s100:
-      alias-ca: s100_root
-      alias-shom: shn
+      alias-ca: ${KEYSTORE_S100_CA_ALIAS:s100_root}
+      alias-shom: ${KEYSTORE_S100_SIGNING_ALIAS:shn}
+      signing-algorithm: ${KEYSTORE_S100_SIGNING_ALGORITHM:SHA384withECDSA}
     secom:
-      alias-ca: secom_root
-      alias-secom: ping_secom
+      alias-ca: ${KEYSTORE_SECOM_CA_ALIAS:secom_root}
+      alias-secom: ${KEYSTORE_SECOM_SIGNING_ALIAS:ping_secom}
+      digital-signature-algorithm: ${KEYSTORE_SECOM_DIGITAL_SIGNATURE_ALGORITHM:SHA2_384_WITH_ECDSA}
+      compression-flag: ${KEYSTORE_SECOM_COMPRESSION_FLAG:false}
 
   cartography:
     storage-base-path: ${CARTOGRAPHY_STORAGE_PATH:db/geotiff}
