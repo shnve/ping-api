@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -76,7 +77,11 @@ public class PingApiKeycloakSecurityConfig {
 
     private final ProxyProperties proxyProperties;
 
-    private final Map<String, AuthenticationManager> authenticationManagers = new HashMap<>();
+    // PISAC: factoría sobreescribible en @WebMvcTest para pruebas offline sin alterar NimbusJwtDecoder en runtime
+    @FunctionalInterface
+    public interface IssuerJwtDecoderFactory {
+        JwtDecoder create(String issuer);
+    }
 
     public PingApiKeycloakSecurityConfig(SecurityProperties securityProperties, CorsProperties corsProperties,
             ProxyProperties proxyProperties) {
@@ -85,8 +90,15 @@ public class PingApiKeycloakSecurityConfig {
         this.proxyProperties = proxyProperties;
     }
 
-    private void addManager(Map<String, AuthenticationManager> authenticationManagers, String issuer) {
-        JwtAuthenticationProvider authenticationProvider = new JwtAuthenticationProvider(jwtDecoder(issuer));
+    @Bean
+    @ConditionalOnMissingBean
+    public IssuerJwtDecoderFactory issuerJwtDecoderFactory() {
+        return this::jwtDecoder;
+    }
+
+    private void addManager(Map<String, AuthenticationManager> authenticationManagers, String issuer,
+            IssuerJwtDecoderFactory jwtDecoderFactory) {
+        JwtAuthenticationProvider authenticationProvider = new JwtAuthenticationProvider(jwtDecoderFactory.create(issuer));
         authenticationProvider.setJwtAuthenticationConverter(jwtAuthenticationConverter());
         authenticationManagers.put(issuer, authenticationProvider::authenticate);
     }
@@ -135,9 +147,12 @@ public class PingApiKeycloakSecurityConfig {
      **/
 
     @Bean
-    public SecurityFilterChain resourceServerFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain resourceServerFilterChain(HttpSecurity http,
+            IssuerJwtDecoderFactory jwtDecoderFactory) throws Exception {
         // 1. REACTIVAMOS LA CONEXION A KEYCLOAK
-        List.of(issuerPingPro, issuerPingPublic).forEach(issuer -> addManager(authenticationManagers, issuer));
+        Map<String, AuthenticationManager> authenticationManagers = new HashMap<>();
+        List.of(issuerPingPro, issuerPingPublic)
+                .forEach(issuer -> addManager(authenticationManagers, issuer, jwtDecoderFactory));
 
         JwtIssuerAuthenticationManagerResolver authenticationManagerResolver = new JwtIssuerAuthenticationManagerResolver(
                 authenticationManagers::get);
