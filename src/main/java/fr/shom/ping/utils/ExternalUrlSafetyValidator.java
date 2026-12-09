@@ -73,8 +73,13 @@ public class ExternalUrlSafetyValidator {
         if (address instanceof Inet4Address) {
             final int first = raw[0] & 0xFF;
             final int second = raw[1] & 0xFF;
-            // 0.0.0.0/8 y CGNAT 100.64.0.0/10
-            return first == 0 || (first == 100 && second >= 64 && second <= 127);
+            final int third = raw[2] & 0xFF;
+            // 0.0.0.0/8, CGNAT 100.64.0.0/10, 192.0.0.0/24, benchmarking 198.18.0.0/15, reservado 240.0.0.0/4 (incluye 255.255.255.255)
+            return first == 0
+                || (first == 100 && second >= 64 && second <= 127)
+                || (first == 192 && second == 0 && third == 0)
+                || (first == 198 && (second == 18 || second == 19))
+                || first >= 240;
         }
         if (address instanceof Inet6Address) {
             // ULA fc00::/7

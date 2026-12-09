@@ -206,8 +206,11 @@ public class PingApiKeycloakSecurityConfig {
 
     @Bean
     public WebSecurityCustomizer webSecurityCustomizer() {
+        // PISAC (spec-002 B6): /internal/** nunca puede saltarse la cadena de seguridad (denyAll) aunque se configure como ignorado
         return web -> web.ignoring().requestMatchers(
-                Arrays.stream(securityProperties.getIgnoredPaths()).map(AntPathRequestMatcher::antMatcher)
+                Arrays.stream(securityProperties.getIgnoredPaths())
+                        .filter(path -> path != null && !path.trim().startsWith("/internal"))
+                        .map(AntPathRequestMatcher::antMatcher)
                         .toArray(AntPathRequestMatcher[]::new));
     }
 

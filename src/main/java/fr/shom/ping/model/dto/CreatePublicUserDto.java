@@ -52,7 +52,8 @@ public class CreatePublicUserDto implements Serializable {
 
     @Schema(description = "Password", required = true)
     @NotEmpty(message = "validation.create-public-user.title.not-empty")
-    @ValidPassword
+    // PISAC (spec-002 B1): ping-web antepone "account.creation.errors." a esta clave (ver es.json/en.json)
+    @ValidPassword(message = "enum.user-creation-error-message.password-policy-not-met")
     private String password;
 
     @Schema(description = "Phone number (Should contain country code)", example = "+33101010101")

@@ -48,6 +48,24 @@ class ExternalUrlSafetyValidatorTest {
     }
 
     @Test
+    void blocksAdditionalReservedIpv4Ranges() {
+        for (String literal : new String[]{"192.0.0.1", "198.18.0.1", "198.19.255.254", "240.0.0.1", "250.1.1.1", "255.255.255.255"}) {
+            assertThat(ExternalUrlSafetyValidator.isForbiddenAddress(ip(literal))).as(literal).isTrue();
+        }
+        for (String literal : new String[]{"192.0.2.1", "198.17.255.255", "198.20.0.1", "239.255.255.1", "93.184.216.34"}) {
+            // 192.0.2.0/24 (TEST-NET-1) y vecinos no entran en los rangos pedidos; 239.x es multicast (bloqueado por isMulticastAddress)
+            assertThat(ExternalUrlSafetyValidator.isForbiddenAddress(ip(literal))).as(literal)
+                .isEqualTo(literal.startsWith("239."));
+        }
+    }
+
+    @Test
+    void rejectsHostsResolvingToNewlyBlockedRanges() {
+        final ExternalUrlSafetyValidator custom = new ExternalUrlSafetyValidator(host -> new InetAddress[]{ip("198.18.5.5")});
+        assertThat(custom.isSafe("https://cualquiera.example.org/")).isFalse();
+    }
+
+    @Test
     void rejectsHostsResolvingToInternalRanges() {
         for (String host : new String[]{"loopback", "privado", "linklocal", "cgnat", "ula"}) {
             assertThat(validator.isSafe("http://" + host + ".example.org/")).as(host).isFalse();

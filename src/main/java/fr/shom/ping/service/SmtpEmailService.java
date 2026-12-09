@@ -12,7 +12,9 @@ import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Properties;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
@@ -21,6 +23,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.MailAuthenticationException;
 import org.springframework.mail.MailParseException;
 import org.springframework.mail.MailPreparationException;
+import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
@@ -166,14 +169,15 @@ public class SmtpEmailService {
 
     /** Transitorio = red/conexion/tiempo agotado (se reintenta); permanente = autenticacion, direcciones o formato (no se reintenta). */
     static boolean isTransientFailure(Throwable error) {
-        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+        final List<Throwable> chain = collectCauses(error, new ArrayList<>());
+        for (Throwable cause : chain) {
             if (cause instanceof MailAuthenticationException || cause instanceof AuthenticationFailedException
                 || cause instanceof MailParseException || cause instanceof MailPreparationException
                 || cause instanceof AddressException || cause instanceof SendFailedException) {
                 return false;
             }
         }
-        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+        for (Throwable cause : chain) {
             if (cause instanceof IOException || cause instanceof MessagingException) {
                 return true;
             }
@@ -181,6 +185,18 @@ public class SmtpEmailService {
         return false;
     }
 
+    /** Aplana la cadena de causas incluyendo las excepciones por mensaje de MailSendException#getFailedMessages (fallos SMTP 4xx/5xx). */
+    private static List<Throwable> collectCauses(Throwable error, List<Throwable> acc) {
+        for (Throwable cause = error; cause != null && acc.size() < 50; cause = cause.getCause()) {
+            acc.add(cause);
+            if (cause instanceof MailSendException sendException) {
+                for (Exception failed : sendException.getFailedMessages().values()) {
+                    collectCauses(failed, acc);
+                }
+            }
+        }
+        return acc;
+    }
     /** Enmascara direcciones de correo y valores de credenciales antes de registrar el error. */
     static String sanitizeErrorMessage(String message) {
         if (message == null) {

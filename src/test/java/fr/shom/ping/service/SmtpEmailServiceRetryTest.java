@@ -4,7 +4,10 @@ import fr.shom.ping.model.EmailToSend;
 import fr.shom.ping.service.email.PisacEmailTemplate;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.MessagingException;
+import jakarta.mail.SendFailedException;
 import java.net.ConnectException;
+import java.util.Map;
 import java.util.Properties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,6 +75,28 @@ class SmtpEmailServiceRetryTest {
         service.sendEmail(email());
 
         verify(sender, times(1)).send(any(MimeMessage.class));
+    }
+
+    @Test
+    void classifiesPerMessageFailuresFromFailedMessages() {
+        // 4xx por mensaje: MailSendException sin causa, con el detalle en getFailedMessages()
+        final MailSendException transientFailure = new MailSendException(
+            Map.<Object, Exception>of("msg", new MessagingException("451 4.3.0 try again later")));
+        final MailSendException permanentFailure = new MailSendException(
+            Map.<Object, Exception>of("msg", new SendFailedException("550 5.1.1 user unknown")));
+        assertThat(transientFailure.getCause()).isNull();
+        assertThat(SmtpEmailService.isTransientFailure(transientFailure)).isTrue();
+        assertThat(SmtpEmailService.isTransientFailure(permanentFailure)).isFalse();
+    }
+
+    @Test
+    void retriesWhenFailureIsReportedPerMessage() {
+        doThrow(new MailSendException(Map.<Object, Exception>of("msg", new MessagingException("451 try again"))))
+            .doNothing().when(sender).send(any(MimeMessage.class));
+
+        service.sendEmail(email());
+
+        verify(sender, times(2)).send(any(MimeMessage.class));
     }
 
     @Test

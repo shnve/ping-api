@@ -78,10 +78,14 @@ for REALM in ping-pro ping-public; do
   fi
   if [ -n "$ADMIN_ID" ] && [ -n "$RM_ID" ]; then
     echo ">> $REALM: scope-mappings realm-management -> ping-admin y fullScopeAllowed=false"
-    SA_ID=$("${KCADM[@]}" get "clients/$ADMIN_ID/service-account-user" -r "$REALM" --fields id --format csv --noquotes | tr -d '\r')
-    "${KCADM[@]}" get "users/$SA_ID/role-mappings/clients/$RM_ID/composite" -r "$REALM" \
-      | "${KCADM[@]}" create "clients/$ADMIN_ID/scope-mappings/clients/$RM_ID" -r "$REALM" -f -
-    "${KCADM[@]}" update "clients/$ADMIN_ID" -r "$REALM" -s fullScopeAllowed=false
+    SA_ID=$("${KCADM[@]}" get "clients/$ADMIN_ID/service-account-user" -r "$REALM" --fields id --format csv --noquotes 2>/dev/null | tr -d '\r' || true)
+    if [ -n "$SA_ID" ]; then
+      "${KCADM[@]}" get "users/$SA_ID/role-mappings/clients/$RM_ID/composite" -r "$REALM" \
+        | "${KCADM[@]}" create "clients/$ADMIN_ID/scope-mappings/clients/$RM_ID" -r "$REALM" -f -
+      "${KCADM[@]}" update "clients/$ADMIN_ID" -r "$REALM" -s fullScopeAllowed=false
+    else
+      echo "!! $REALM: ping-admin sin service account; se omite scope-mappings y fullScopeAllowed=false para no vaciar sus roles"
+    fi
   fi
 
   # Vigencia de los enlaces de un solo uso que pide el propio usuario (por defecto Keycloak: 5 min para todos).
