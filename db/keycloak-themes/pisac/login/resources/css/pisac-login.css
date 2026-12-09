@@ -785,3 +785,24 @@ html.login-pf .pisac-login #kc-info-wrapper {
     display: none;
   }
 }
+
+/* PISAC (spec-002 V11-15): recuadro de reglas de contraseña */
+.pisac-password-rules {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  background: var(--pisac-neutral-50);
+  border: 1px solid var(--pisac-neutral-300);
+  border-radius: 6px;
+  color: var(--pisac-neutral-700);
+  font-size: 0.875rem;
+}
+
+.pisac-password-rules__title {
+  margin: 0 0 0.25rem;
+  font-weight: 600;
+}
+
+.pisac-password-rules ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}

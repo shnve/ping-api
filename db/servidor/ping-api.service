@@ -4,11 +4,12 @@ After=network.target docker.service
 Wants=docker.service
 
 [Service]
-# Usuario y rutas del servidor de desarrollo.
+# PISAC (spec-002 A.3): usuario de sistema dedicado sin sudo (miembro del grupo docker) y rutas de produccion.
 # En producción usar un usuario de sistema dedicado sin sudo (ej. User=pisac, miembro del grupo docker)
 # y ajustar WorkingDirectory y la ruta del .jar a /home/pisac/pisac_prod/ping-api.
-User=root1
-WorkingDirectory=/home/pisac/pisac_dev/ping-api
+User=pisac
+Group=pisac
+WorkingDirectory=/home/pisac/pisac_prod/ping-api
 NoNewPrivileges=true
 
 # Paso 2 de recursos (Ajuste_Recursos_Servidores_PISAC.md §4):
@@ -19,6 +20,7 @@ NoNewPrivileges=true
 ExecStart=/usr/bin/java \
   -Xms6g -Xmx6g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 \
   -XX:-UseBASE64Intrinsics \
+  -Duser.timezone=UTC \
   -Dserver.address=127.0.0.1 \
   -Dserver.error.include-message=never \
   -Dmanagement.info.env.enabled=false \
@@ -29,7 +31,7 @@ ExecStart=/usr/bin/java \
   -Dlogging.level.org.springframework.jdbc.core=WARN \
   -Dlogging.level.org.keycloak=WARN \
   -Dlogging.level.org.hibernate.type.descriptor.sql.BasicBinder=WARN \
-  -jar /home/pisac/pisac_dev/ping-api/target/ping-api-0.36.2.jar
+  -jar /home/pisac/pisac_prod/ping-api/target/ping-api-0.36.2.jar
 SuccessExitStatus=143
 Restart=always
 RestartSec=10

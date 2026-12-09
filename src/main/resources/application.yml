@@ -15,6 +15,8 @@ server:
   error:
     include-message: ${SERVER_ERROR_INCLUDE_MESSAGE:never}
   port: ${SERVER_PORT:8080}
+  # PISAC (spec-002 A.3): solo loopback; Nginx es el unico punto de entrada
+  address: ${SERVER_ADDRESS:127.0.0.1}
 
 springdoc:
   paths-to-exclude: /admin-api/**
@@ -24,6 +26,9 @@ springdoc:
 
 ping:
   portal-url: ${PING_PORTAL_URL:http://localhost:4200}
+  # PISAC (spec-002 A.2): rutas /internal/** deshabilitadas por defecto (ademas de denyAll en seguridad)
+  internal-api:
+    enabled: ${PING_INTERNAL_API_ENABLED:false}
   services-url: ${PING_SERVICES_URL:http://localhost:8180}
   # PISAC (18-nov-2026): traducción propuesta del campo «Información» (LibreTranslate propio, contenedor ping_libretranslate)
   translation:
@@ -91,7 +96,6 @@ ping:
   security:
     ignored-paths:
       - /error
-      - /internal/**
     csrf-allowed-request-uris:
       - /**
   cors:
@@ -113,6 +117,10 @@ ping:
 
   georegulations-cron-check-links:
     cron-value: 0 0 7,19 * * *
+    # PISAC (spec-002 V11-13): limites anti-SSRF / anti-cuelgue en la verificacion de enlaces externos
+    connect-timeout-ms: ${GEOREGULATIONS_LINK_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${GEOREGULATIONS_LINK_READ_TIMEOUT_MS:5000}
+    max-redirects: ${GEOREGULATIONS_LINK_MAX_REDIRECTS:3}
     email-recipient: ${GEOREGULATIONS_ALERT_EMAIL:}
     email-subject: Regulaciones con enlaces externos inválidos
     email-body-start: 'Los enlaces externos de las regulaciones listadas a continuación son inválidos :'
@@ -341,6 +349,10 @@ spring:
     hikari:
       maximum-pool-size: ${DB_POOL_MAX_SIZE:30}
       minimum-idle: ${DB_POOL_MIN_IDLE:5}
+      # PISAC (spec-002 V11-14): fallo rapido al obtener conexion y tope de duracion por sentencia
+      connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:10000}
+      data-source-properties:
+        options: "-c statement_timeout=${DB_STATEMENT_TIMEOUT_MS:30000}"
   security:
     oauth2:
       client:
@@ -456,6 +468,9 @@ spring:
     url: jdbc:h2:mem:db;DB_CLOSE_DELAY=-1;NON_KEYWORDS=year,value
     username: sa
     password: sa
+    hikari:
+      data-source-properties:
+        options: ""
   jpa:
     database-platform: org.hibernate.dialect.H2Dialect
     properties:
@@ -489,18 +504,18 @@ spring:
     password: ${POSTGRES_PASSWORD:CHANGE_ME}
     driver-class-name: org.postgresql.Driver
   jpa:
-    show-sql: true 
+    show-sql: ${PING_API_JPA_SHOW_SQL:false}
 logging:
   level:
     org:
       springframework:
-        security: trace
-        jdbc.core: trace
+        security: ${PING_LOG_LEVEL_SECURITY:warn}
+        jdbc.core: ${PING_LOG_LEVEL_JDBC:warn}
         kafka: INFO
-      keycloak: debug
+      keycloak: ${PING_LOG_LEVEL_KEYCLOAK:warn}
       hibernate:
-        type.descriptor.sql.BasicBinder: trace
-    fr.shom.ping: debug
+        type.descriptor.sql.BasicBinder: ${PING_LOG_LEVEL_HIBERNATE:warn}
+    fr.shom.ping: ${PING_LOG_LEVEL_SHOMPING:info}
     org.apache.kafka: INFO
 ping:
   proxy:
@@ -536,7 +551,7 @@ spring:
     username: ${POSTGRES_USER:ping-api}
     password: ${POSTGRES_PASSWORD:CHANGE_ME}
   jpa:
-    show-sql: true
+    show-sql: ${PING_API_JPA_SHOW_SQL:false}
     hibernate:
       ddl-auto: none
 
@@ -546,11 +561,11 @@ spring:
 logging:
   level:
     org:
-      springframework.security: debug
-      keycloak: debug
+      springframework.security: ${PING_LOG_LEVEL_SECURITY:warn}
+      keycloak: ${PING_LOG_LEVEL_KEYCLOAK:warn}
       hibernate:
-        type.descriptor.sql.BasicBinder: trace
-    fr.shom.ping: debug
+        type.descriptor.sql.BasicBinder: ${PING_LOG_LEVEL_HIBERNATE:warn}
+    fr.shom.ping: ${PING_LOG_LEVEL_SHOMPING:info}
 
 ---
 spring:

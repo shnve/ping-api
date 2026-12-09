@@ -2,3 +2,4 @@
 *.service text eol=lf
 *.timer text eol=lf
 *.conf.example text eol=lf
+db/keycloak-password-blacklist.txt text eol=lf

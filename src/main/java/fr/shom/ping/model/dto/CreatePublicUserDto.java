@@ -3,6 +3,7 @@ package fr.shom.ping.model.dto;
 import fr.shom.ping.model.enums.UserTitle;
 import fr.shom.ping.validation.AtLeastOnePhoneNumber;
 import fr.shom.ping.validation.NoHtml;
+import fr.shom.ping.validation.ValidPassword;
 import fr.shom.ping.validation.ValidPhoneNumber;
 import fr.shom.ping.validation.ValueOfEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -51,6 +52,7 @@ public class CreatePublicUserDto implements Serializable {
 
     @Schema(description = "Password", required = true)
     @NotEmpty(message = "validation.create-public-user.title.not-empty")
+    @ValidPassword
     private String password;
 
     @Schema(description = "Phone number (Should contain country code)", example = "+33101010101")

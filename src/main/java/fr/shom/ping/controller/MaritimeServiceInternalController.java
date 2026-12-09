@@ -7,8 +7,11 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.RestController;
 
+// PISAC (spec-002 A.2): deshabilitado por defecto; solo se activa con ping.internal-api.enabled=true
+@ConditionalOnProperty(prefix = "ping.internal-api", name = "enabled", havingValue = "true", matchIfMissing = false)
 @RestController
 @RequestMapping("/internal/maritime-services")
 @RequiredArgsConstructor

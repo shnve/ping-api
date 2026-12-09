@@ -1,14 +1,26 @@
 package fr.shom.ping.service;
 
 import fr.shom.ping.model.EmailToSend;
+import io.github.resilience4j.core.IntervalFunction;
+import io.github.resilience4j.retry.Retry;
+import io.github.resilience4j.retry.RetryConfig;
+import jakarta.mail.AuthenticationFailedException;
+import jakarta.mail.MessagingException;
+import jakarta.mail.SendFailedException;
+import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Properties;
+import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mail.MailAuthenticationException;
+import org.springframework.mail.MailParseException;
+import org.springframework.mail.MailPreparationException;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
@@ -48,6 +60,28 @@ public class SmtpEmailService {
     @Value("${SMTP_FROM_DISPLAY_NAME:PISAC - SHN Venezuela}")
     private String smtpFromDisplayName;
 
+    // PISAC (spec-002 V11-12): reintentos exponenciales (1 s -> 2 s -> 4 s) solo ante fallos transitorios del SMTP
+    static final int MAX_SEND_ATTEMPTS = 4;
+    static final int SMTP_TIMEOUT_MS = 10000;
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+)");
+
+    /** Costura de pruebas: permite sustituir el remitente real por un doble. */
+    @FunctionalInterface
+    interface MailSenderFactory {
+        JavaMailSenderImpl create();
+    }
+
+    private MailSenderFactory mailSenderFactory = this::buildMailSender;
+    private long retryInitialIntervalMs = 1000L;
+
+    void setMailSenderFactory(MailSenderFactory mailSenderFactory) {
+        this.mailSenderFactory = mailSenderFactory;
+    }
+
+    void setRetryInitialIntervalMs(long retryInitialIntervalMs) {
+        this.retryInitialIntervalMs = retryInitialIntervalMs;
+    }
+
     public void sendEmail(EmailToSend emailToSend) {
         if (emailToSend == null || StringUtils.isBlank(emailToSend.getRecipients())) {
             log.warn("No se puede enviar correo: destinatario vacío");
@@ -77,7 +111,7 @@ public class SmtpEmailService {
             StringUtils.defaultIfBlank(emailToSend.getSubject(), "Notificación PISAC")));
 
         try {
-            JavaMailSenderImpl mailSender = buildMailSender();
+            JavaMailSenderImpl mailSender = mailSenderFactory.create();
             MimeMessage mimeMessage = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, MimeMessageHelper.MULTIPART_MODE_MIXED_RELATED,
                 StandardCharsets.UTF_8.name());
@@ -108,11 +142,17 @@ public class SmtpEmailService {
                 }
             }
 
-            mailSender.send(mimeMessage);
+            final Retry retry = Retry.of("pisac-smtp", RetryConfig.custom()
+                .maxAttempts(MAX_SEND_ATTEMPTS)
+                .intervalFunction(IntervalFunction.ofExponentialBackoff(retryInitialIntervalMs, 2.0))
+                .retryOnException(SmtpEmailService::isTransientFailure)
+                .failAfterMaxAttempts(false)
+                .build());
+            retry.executeRunnable(() -> mailSender.send(mimeMessage));
             log.info("Correo SMTP enviado exitosamente a {} con asunto '{}'", Arrays.toString(recipients), subject);
         } catch (Exception ex) {
-            log.error("Error al enviar correo SMTP a '{}' con asunto '{}': {}",
-                emailToSend.getRecipients(), subject, ex.getMessage(), ex);
+            log.error("Error al enviar correo SMTP (destinatarios: {}) con asunto '{}': {}",
+                recipients.length, subject, sanitizeErrorMessage(ex.getMessage()));
         }
     }
 
@@ -124,6 +164,32 @@ public class SmtpEmailService {
         return body.replace(INSTITUTIONAL_HEADER_HTML, "").replace(INSTITUTIONAL_SIGNATURE_HTML, "");
     }
 
+    /** Transitorio = red/conexion/tiempo agotado (se reintenta); permanente = autenticacion, direcciones o formato (no se reintenta). */
+    static boolean isTransientFailure(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof MailAuthenticationException || cause instanceof AuthenticationFailedException
+                || cause instanceof MailParseException || cause instanceof MailPreparationException
+                || cause instanceof AddressException || cause instanceof SendFailedException) {
+                return false;
+            }
+        }
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof IOException || cause instanceof MessagingException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Enmascara direcciones de correo y valores de credenciales antes de registrar el error. */
+    static String sanitizeErrorMessage(String message) {
+        if (message == null) {
+            return "";
+        }
+        String masked = EMAIL_PATTERN.matcher(message).replaceAll("***@$1");
+        return masked.replaceAll("(?i)(password|passwd|pwd|token|secret)\\s*[=:]\\s*\\S+", "$1=***");
+    }
+
     private JavaMailSenderImpl buildMailSender() {
         JavaMailSenderImpl mailSender = new JavaMailSenderImpl();
         mailSender.setHost(smtpHost);
@@ -132,9 +198,9 @@ public class SmtpEmailService {
 
         Properties props = mailSender.getJavaMailProperties();
         props.put("mail.transport.protocol", "smtp");
-        props.put("mail.smtp.connectiontimeout", "15000");
-        props.put("mail.smtp.timeout", "15000");
-        props.put("mail.smtp.writetimeout", "15000");
+        props.put("mail.smtp.connectiontimeout", String.valueOf(SMTP_TIMEOUT_MS));
+        props.put("mail.smtp.timeout", String.valueOf(SMTP_TIMEOUT_MS));
+        props.put("mail.smtp.writetimeout", String.valueOf(SMTP_TIMEOUT_MS));
 
         if (StringUtils.isNotBlank(smtpUser)) {
             mailSender.setUsername(smtpUser);

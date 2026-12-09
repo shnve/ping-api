@@ -233,6 +233,19 @@
                             </div>
                         </#if>
 
+                        <#if pageId?? && (pageId == 'update-password' || pageId == 'login-update-password')>
+                            <#-- PISAC (spec-002 V11-15): reglas visibles de contrasena y lista exacta de caracteres especiales permitidos -->
+                            <div class="pisac-password-rules" role="note">
+                                <p class="pisac-password-rules__title">${msg("pisacPasswordRulesTitle")}</p>
+                                <ul>
+                                    <li>${msg("pisacPasswordRuleLength")}</li>
+                                    <li>${msg("pisacPasswordRuleClasses")}</li>
+                                    <li>${msg("pisacPasswordRuleSpecials")}</li>
+                                    <li>${msg("pisacPasswordRuleForbidden")}</li>
+                                </ul>
+                            </div>
+                        </#if>
+
                         <#nested "form">
 
                         <#if auth?has_content && auth.showTryAnotherWayLink()>

@@ -38,6 +38,7 @@ import fr.shom.ping.model.enums.NotificationType;
 import fr.shom.ping.model.enums.ServiceRole;
 import fr.shom.ping.model.predicate.GeoregulationAdminSearchCriteria;
 import fr.shom.ping.properties.GeoregulationsCronCheckLinksProperties;
+import fr.shom.ping.utils.ExternalUrlSafetyValidator;
 import fr.shom.ping.properties.ProxyProperties;
 import fr.shom.ping.repository.GeoregulationRepository;
 import fr.shom.ping.repository.InfosourceRepository;
@@ -52,6 +53,7 @@ import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.net.URI;
 import java.net.URL;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -746,9 +748,40 @@ public class GeoregulationAdminService {
         repository.delete(georegulation);
     }
 
+    private boolean isLinkReachable(String link, ExternalUrlSafetyValidator validator, Proxy proxy) {
+        final int maxRedirects = georegulationsCronCheckLinksProperties.getMaxRedirects();
+        String current = link;
+        try {
+            for (int hop = 0; hop <= maxRedirects; hop++) {
+                if (!validator.isSafe(current)) {
+                    return false;
+                }
+                final URL url = URI.create(current.trim()).toURL();
+                final HttpURLConnection connection = (HttpURLConnection) (proxyProperties.isUseProxy()
+                    ? url.openConnection(proxy) : url.openConnection());
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(georegulationsCronCheckLinksProperties.getConnectTimeoutMs());
+                connection.setReadTimeout(georegulationsCronCheckLinksProperties.getReadTimeoutMs());
+                try {
+                    final int status = connection.getResponseCode();
+                    final String location = connection.getHeaderField("Location");
+                    if (status >= 300 && status < 400 && location != null) {
+                        current = URI.create(current.trim()).resolve(location).toString();
+                        continue;
+                    }
+                    return status < 400;
+                } finally {
+                    connection.disconnect();
+                }
+            }
+            return false; // demasiadas redirecciones
+        } catch (IOException | IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     @Transactional
     @Scheduled(cron = "${ping.georegulations-cron-check-links.cron-value}")
-    @SuppressWarnings("findsecbugs:URLCONNECTION_SSRF_FD")
     @SchedulerLock(
         name = "ping-scheduler_georegulation_autoCheckLinks",
         lockAtLeastFor = "${ping.shedlock.lock-time-at-least-for}",
@@ -760,22 +793,13 @@ public class GeoregulationAdminService {
         List<Georegulation> georegulations = repository.findAllToCheckLinks();
         List<String> listMessagesToSend = new ArrayList<>();
         Proxy proxy = new Proxy(Proxy.Type.HTTP, new InetSocketAddress(proxyProperties.getProxyHost(), proxyProperties.getProxyPort()));
+        // PISAC (spec-002 V11-13): anti-SSRF (solo http/https hacia hosts publicos, redirecciones validadas y con tope)
+        final ExternalUrlSafetyValidator urlSafetyValidator = new ExternalUrlSafetyValidator();
 
         for (Georegulation georegulation : georegulations) {
             List<String> invalidLinks = new ArrayList<>();
             for (String link : georegulation.getLinks()) {
-                try {
-                    URL url = new URL(link);
-                    HttpURLConnection httpURLConnection;
-                    if (proxyProperties.isUseProxy()) {
-                        httpURLConnection = (HttpURLConnection) url.openConnection(proxy);
-                    } else {
-                        httpURLConnection = (HttpURLConnection) url.openConnection();
-                    }
-                    if (httpURLConnection.getResponseCode() >= 400) {
-                        invalidLinks.add(link);
-                    }
-                } catch (IOException ignored) {
+                if (!isLinkReachable(link, urlSafetyValidator, proxy)) {
                     invalidLinks.add(link);
                 }
             }

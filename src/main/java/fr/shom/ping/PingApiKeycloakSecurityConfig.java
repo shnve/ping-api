@@ -158,6 +158,8 @@ public class PingApiKeycloakSecurityConfig {
                 authenticationManagers::get);
 
         http.authorizeHttpRequests(authorize -> authorize
+                        // PISAC (spec-002 A.2): /internal/** nunca se expone por HTTP, aunque el controlador este habilitado
+                        .requestMatchers("/internal/**").denyAll()
                         .requestMatchers("/admin-api/**").hasAnyAuthority("functional-admin", "service-user")
                         .requestMatchers("/secured-api/**").authenticated()
                         .anyRequest().permitAll())

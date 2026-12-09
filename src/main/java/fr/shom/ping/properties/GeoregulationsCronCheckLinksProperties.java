@@ -19,4 +19,12 @@ public class GeoregulationsCronCheckLinksProperties {
     private String emailRecipient;
     private String emailSubject;
     private String emailBodyStart;
+
+    // PISAC (spec-002 V11-13): limites de la verificacion de enlaces externos
+    @Builder.Default
+    private int connectTimeoutMs = 5000;
+    @Builder.Default
+    private int readTimeoutMs = 5000;
+    @Builder.Default
+    private int maxRedirects = 3;
 }

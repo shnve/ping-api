@@ -26,12 +26,17 @@ KC_ADMIN="${KC_ADMIN:-admin}"
 : "${KC_ADMIN_PASSWORD:?Defina KC_ADMIN_PASSWORD con la contraseña del administrador de Keycloak}"
 KCADM=(docker exec -i "$CONTAINER" /opt/keycloak/bin/kcadm.sh)
 
-PASSWORD_POLICY='length(10) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1) and notUsername(undefined) and notEmail(undefined) and passwordHistory(5)'
+PASSWORD_POLICY='length(10) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1) and regexPattern(^[A-Za-z0-9!@#$%^&*\x28\x29_=+.,?-]{10,128}$) and notUsername(undefined) and notEmail(undefined) and passwordHistory(5) and passwordBlacklist(pisac-blacklist.txt)'
 VERIFY_EMAIL_LIFESPAN=86400        # 24 h
 RESET_CREDENTIALS_LIFESPAN=1800    # 30 min
 
 KC_SERVER_URL="${KC_SERVER_URL:-http://localhost:8080/auth}"
 "${KCADM[@]}" config credentials --server "$KC_SERVER_URL" --realm master --user "$KC_ADMIN" --password "$KC_ADMIN_PASSWORD"
+
+# PISAC (spec-002 V11-15): lista negra offline (sin consultar HIBP) instalada de forma idempotente en el contenedor.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+docker exec -i -u 0 "$CONTAINER" mkdir -p /opt/keycloak/data/password-blacklists
+docker cp "$SCRIPT_DIR/keycloak-password-blacklist.txt" "$CONTAINER:/opt/keycloak/data/password-blacklists/pisac-blacklist.txt"
 
 for REALM in ping-pro ping-public; do
   if [ "$REALM" = "ping-pro" ]; then IDLE=600; MAX=28800; else IDLE=1800; MAX=43200; fi
@@ -55,6 +60,29 @@ for REALM in ping-pro ping-public; do
   CLIENT_ID=$("${KCADM[@]}" get clients -r "$REALM" -q clientId=ping-web --fields id --format csv --noquotes | tr -d '\r')
   echo ">> $REALM: PKCE S256 en ping-web ($CLIENT_ID)"
   echo '{"attributes":{"pkce.code.challenge.method":"S256"}}' | "${KCADM[@]}" update "clients/$CLIENT_ID" -r "$REALM" -f - --merge
+
+  # PISAC (spec-002 V11-15): fullScopeAllowed=false en ping-web y ping-admin (scopes minimos en los JWT).
+  # Antes de apagarlo se mapean los roles necesarios para no vaciar resource_access (idempotente).
+  API_ID=$("${KCADM[@]}" get clients -r "$REALM" -q clientId=ping-api --fields id --format csv --noquotes | tr -d '\r')
+  ADMIN_ID=$("${KCADM[@]}" get clients -r "$REALM" -q clientId=ping-admin --fields id --format csv --noquotes | tr -d '\r')
+  RM_ID=$("${KCADM[@]}" get clients -r "$REALM" -q clientId=realm-management --fields id --format csv --noquotes | tr -d '\r')
+  if [ -n "$API_ID" ] && [ -n "$CLIENT_ID" ]; then
+    echo ">> $REALM: scope-mappings ping-api -> ping-web (functional-admin, service-user) y fullScopeAllowed=false"
+    for ROLE in functional-admin service-user; do
+      ROLE_JSON=$("${KCADM[@]}" get "clients/$API_ID/roles/$ROLE" -r "$REALM" 2>/dev/null || true)
+      if [ -n "$ROLE_JSON" ]; then
+        echo "[$ROLE_JSON]" | "${KCADM[@]}" create "clients/$CLIENT_ID/scope-mappings/clients/$API_ID" -r "$REALM" -f -
+      fi
+    done
+    "${KCADM[@]}" update "clients/$CLIENT_ID" -r "$REALM" -s fullScopeAllowed=false
+  fi
+  if [ -n "$ADMIN_ID" ] && [ -n "$RM_ID" ]; then
+    echo ">> $REALM: scope-mappings realm-management -> ping-admin y fullScopeAllowed=false"
+    SA_ID=$("${KCADM[@]}" get "clients/$ADMIN_ID/service-account-user" -r "$REALM" --fields id --format csv --noquotes | tr -d '\r')
+    "${KCADM[@]}" get "users/$SA_ID/role-mappings/clients/$RM_ID/composite" -r "$REALM" \
+      | "${KCADM[@]}" create "clients/$ADMIN_ID/scope-mappings/clients/$RM_ID" -r "$REALM" -f -
+    "${KCADM[@]}" update "clients/$ADMIN_ID" -r "$REALM" -s fullScopeAllowed=false
+  fi
 
   # Vigencia de los enlaces de un solo uso que pide el propio usuario (por defecto Keycloak: 5 min para todos).
   # Verificar correo (registro público): 24 h; restablecer contraseña: 30 min. Los de administración (alta de usuario
