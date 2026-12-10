@@ -67,6 +67,9 @@ services:
       - PISAC_PORTAL_URL=${PING_PORTAL_URL:-http://localhost:4200}
       # Mitigacion CVE-2026-114938 (Java4Shell) mientras OpenJDK del contenedor sea < 21.0.13.1
       - JAVA_OPTS_APPEND=-XX:-UseBASE64Intrinsics
+      # PISAC (spec-003 D-8, solo desarrollo): servir Keycloak bajo /auth, igual que en produccion (docker-compose.keycloak-prod.yml),
+      # para que el proxy /auth de ping-web (localhost:4200) sea same-origin y las cookies SSO coincidan en ruta.
+      - KC_HTTP_RELATIVE_PATH=/auth
     ports:
       - "8180:8080"
     volumes:
