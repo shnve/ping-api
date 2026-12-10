@@ -108,10 +108,10 @@
 <body class="${properties.kcBodyClass!} pisac-body ${isPro?then('pisac-realm-pro','pisac-realm-public')}" data-page-id="login-${pageId}">
 <div class="pisac-shell">
     <#-- Cabecera institucional igual que la del portal (aprobada por el funcional el 13-nov-2026): solo los logos
-         SHN / OCHINA, una línea fina gris y el nombre de PISAC. La franja de gobierno va solo en el pie del portal. -->
+         SHOMAR / OCHINA, una línea fina gris y el nombre de PISAC. La franja de gobierno va solo en el pie del portal. -->
     <header class="pisac-topbar">
         <div class="pisac-topbar__brand">
-            <img class="pisac-topbar__logo" src="${url.resourcesPath}/img/logo-shn-ochina.png" alt="SHN · OCHINA" width="96" height="55" />
+            <img class="pisac-topbar__logo" src="${url.resourcesPath}/img/logo-shomar-ochina.png" alt="SHOMAR · OCHINA" width="96" height="55" />
             <span class="pisac-topbar__divider" aria-hidden="true"></span>
             <div class="pisac-topbar__titles">
                 <span class="pisac-topbar__platform">${msg("pisacPlatform")}</span>

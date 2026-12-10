@@ -104,7 +104,7 @@ public class PisacSwaggerIndexTransformer extends SwaggerIndexPageTransformer {
         <div id="pisac-swagger-bar" role="banner">
           <div class="pisac-sw-brand">
             <span class="pisac-sw-title" id="pisac-sw-title">PISAC — Documentación de servicios de datos</span>
-            <span class="pisac-sw-subtitle" id="pisac-sw-subtitle">Servicio de Hidrografía, Oceanografía, Meteorología y Cartografiado Náutico (SHN - Venezuela)</span>
+            <span class="pisac-sw-subtitle" id="pisac-sw-subtitle">Servicio de Hidrografía, Oceanografía, Meteorología y Cartografiado Náutico (SHOMAR - Venezuela)</span>
           </div>
           <div class="pisac-sw-actions">
             <a class="pisac-sw-back" id="pisac-sw-back" href="/static/data-services">← Volver a Servicios de datos</a>
@@ -124,13 +124,13 @@ public class PisacSwaggerIndexTransformer extends SwaggerIndexPageTransformer {
             es: {
               pageTitle: 'PISAC — Referencia de la API (S-124 / SECOM)',
               title: 'PISAC — Documentación de servicios de datos',
-              subtitle: 'Servicio de Hidrografía, Oceanografía, Meteorología y Cartografiado Náutico (SHN - Venezuela)',
+              subtitle: 'Servicio de Hidrografía, Oceanografía, Meteorología y Cartografiado Náutico (SHOMAR - Venezuela)',
               back: '← Volver a Servicios de datos'
             },
             en: {
               pageTitle: 'PISAC — API Reference (S-124 / SECOM)',
               title: 'PISAC — Data Services API Documentation',
-              subtitle: 'Hydrographic, Oceanographic, Meteorological and Nautical Charting Service (SHN - Venezuela)',
+              subtitle: 'Hydrographic, Oceanographic, Meteorological and Nautical Charting Service (SHOMAR - Venezuela)',
               back: '← Back to Data Services'
             }
           };

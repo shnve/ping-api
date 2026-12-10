@@ -60,7 +60,7 @@ public class SmtpEmailService {
     @Value("${SMTP_FROM:shn_pisac@shn.gob.ve}")
     private String smtpFrom;
 
-    @Value("${SMTP_FROM_DISPLAY_NAME:PISAC - SHN Venezuela}")
+    @Value("${SMTP_FROM_DISPLAY_NAME:PISAC - SHOMAR Venezuela}")
     private String smtpFromDisplayName;
 
     // PISAC (spec-002 V11-12): reintentos exponenciales (1 s -> 2 s -> 4 s) solo ante fallos transitorios del SMTP

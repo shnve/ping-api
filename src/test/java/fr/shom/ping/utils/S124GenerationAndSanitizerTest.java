@@ -293,10 +293,14 @@ class S124GenerationAndSanitizerTest {
     void emailTemplateUsesUpdatedInstitutionalContactEmail() {
         PisacEmailTemplate template = new PisacEmailTemplate();
         String safe = template.sanitizeContent("<p>Prueba</p>");
-        assertThat(template.renderHtml("Aviso", safe, false))
+        assertThat(template.renderHtml("Aviso", safe, true))
+            .contains("alt=\"SHOMAR · OCHINA\"")
+            .contains("(SHOMAR - Venezuela)")
+            .contains("PISAC &middot; SHOMAR Venezuela")
             .contains("mailto:shnayunav@shn.gob.ve")
             .doesNotContain("shnser@shn.gob.ve");
         assertThat(template.renderText("Aviso", safe))
+            .contains("(SHOMAR - Venezuela)")
             .contains("shnayunav@shn.gob.ve")
             .doesNotContain("shnser@shn.gob.ve");
     }

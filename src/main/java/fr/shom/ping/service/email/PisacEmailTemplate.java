@@ -143,7 +143,7 @@ public class PisacEmailTemplate {
         appendText(doc.body(), text);
         text.append("\n\n--\n")
             .append("PISAC - Plataforma de Información de Seguridad Acuática\n")
-            .append("Servicio de Hidrografía, Oceanografía, Meteorología y Cartografiado Náutico (SHN - Venezuela)\n\n")
+            .append("Servicio de Hidrografía, Oceanografía, Meteorología y Cartografiado Náutico (SHOMAR - Venezuela)\n\n")
             .append("La plataforma PISAC está implementada únicamente para las aguas jurisdiccionales de la República Bolivariana de Venezuela.\n")
             .append("La disponibilidad de las advertencias de navegación en esta plataforma no exime a los capitanes de la obligación de recibir en el mar ")
             .append("las advertencias de navegación a través de los sistemas de difusión oficiales, de conformidad con las disposiciones del Convenio SOLAS.\n")
@@ -179,7 +179,7 @@ public class PisacEmailTemplate {
     }
 
     /**
-     * Cabecera institucional (igual que el encabezado del portal): logos SHN / OCHINA, línea fina gris y nombre de
+     * Cabecera institucional (igual que el encabezado del portal): logos SHOMAR / OCHINA, línea fina gris y nombre de
      * PISAC. Sin franja de gobierno: la imagen del Ministerio y la Armada solo va en el pie del portal.
      */
     private void appendHeader(StringBuilder html, boolean withLogo) {
@@ -187,7 +187,7 @@ public class PisacEmailTemplate {
             .append("<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>");
         if (withLogo) {
             html.append("<td valign=\"middle\" style=\"padding-right:14px;\">")
-                .append("<img src=\"cid:").append(LOGO_CID).append("\" width=\"96\" height=\"56\" alt=\"SHN · OCHINA\" ")
+                .append("<img src=\"cid:").append(LOGO_CID).append("\" width=\"96\" height=\"56\" alt=\"SHOMAR · OCHINA\" ")
                 .append("style=\"display:block;width:96px;height:auto;border:0;outline:none;text-decoration:none;\">")
                 .append("</td>");
         }
@@ -212,7 +212,7 @@ public class PisacEmailTemplate {
             .append("<p style=\"margin:0 0 12px 0;font-size:13px;line-height:1.45;color:").append(NAVY).append(";\">")
             .append("<strong>Atentamente,<br>PISAC - Plataforma de Informaci&oacute;n de Seguridad Acu&aacute;tica</strong><br>")
             .append("<span style=\"color:").append(MUTED).append(";\">Servicio de Hidrograf&iacute;a, Oceanograf&iacute;a, Meteorolog&iacute;a y ")
-            .append("Cartografiado N&aacute;utico (SHN - Venezuela)</span></p>")
+            .append("Cartografiado N&aacute;utico (SHOMAR - Venezuela)</span></p>")
             .append("<p style=\"margin:0 0 8px 0;font-size:11px;color:").append(SUBTLE).append(";\">")
             .append("La plataforma PISAC est&aacute; implementada &uacute;nicamente para las aguas jurisdiccionales de la Rep&uacute;blica Bolivariana de Venezuela.</p>")
             .append("<p style=\"margin:0 0 8px 0;font-size:11px;color:").append(SUBTLE).append(";\">")
@@ -229,7 +229,7 @@ public class PisacEmailTemplate {
             .append("</td></tr>")
             .append("<tr><td align=\"center\" style=\"padding:10px 24px;background-color:").append(NAVY_DEEP)
             .append(";font-family:").append(FONT).append(";font-size:11px;line-height:1.4;color:#DCE5F0;\">")
-            .append("PISAC &middot; SHN Venezuela &middot; Correo autom&aacute;tico")
+            .append("PISAC &middot; SHOMAR Venezuela &middot; Correo autom&aacute;tico")
             .append("</td></tr>");
     }
 }
