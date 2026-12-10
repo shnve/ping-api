@@ -59,7 +59,7 @@ public class EmailNotificationService {
         "<p style=\"margin: 0 0 10px 0; font-size: 13px; font-weight: bold; color: #0b3152;\">" +
         "Atentamente,<br/>" +
         "PISAC - Plataforma de Informaci&oacute;n de Seguridad Acu&aacute;tica<br/>" +
-        "<span style=\"font-size: 12px; font-weight: normal; color: #334155;\">Servicio de Hidrograf&iacute;a, Oceanograf&iacute;a, Meteorolog&iacute;a y Cartografiado N&aacute;utico (SHN - Venezuela)</span>" +
+        "<span style=\"font-size: 12px; font-weight: normal; color: #334155;\">Servicio de Hidrograf&iacute;a, Oceanograf&iacute;a, Meteorolog&iacute;a y Cartografiado N&aacute;utico (SHOMAR - Venezuela)</span>" +
         "</p>" +
         "<p style=\"margin: 0 0 8px 0; font-size: 11px; color: #64748b; line-height: 1.45;\">" +
         "La plataforma PISAC est&aacute; implementada &uacute;nicamente para las aguas jurisdiccionales de la Rep&uacute;blica Bolivariana de Venezuela." +

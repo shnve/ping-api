@@ -30,7 +30,7 @@ ping:
     enabled: ${TRANSLATION_ENABLED:true}
     url: ${TRANSLATION_URL:http://localhost:5000}
   shom-organization-info:
-    name: "Servicio de Hidrografía, Oceanografía, Meteorología y Cartografiado Náutico (SHN Venezuela)"
+    name: "Servicio de Hidrografía, Oceanografía, Meteorología y Cartografiado Náutico (SHOMAR Venezuela)"
     address: "Playa Grande, La Guaira"
     country: Venezuela
     electronic-mail-address: ${SHN_CONTACT_EMAIL:shnayunav@shn.gob.ve}

@@ -7,5 +7,5 @@
     <@layout.button href=linkWithLocale label="Configurar contraseña"/>
     <@layout.note>Este enlace es de uso &uacute;nico y expira en ${linkExpirationFormatter(linkExpiration)}.</@layout.note>
     <@layout.linkFallback href=linkWithLocale/>
-    <@layout.note>Si no esperaba este mensaje, no use el enlace y comun&iacute;quese con el SHN.</@layout.note>
+    <@layout.note>Si no esperaba este mensaje, no use el enlace y comun&iacute;quese con el SHOMAR.</@layout.note>
 </@layout.emailLayout>

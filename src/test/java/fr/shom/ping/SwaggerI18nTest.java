@@ -41,7 +41,8 @@ class SwaggerI18nTest {
         OpenAPI esApi = sampleOpenApi();
         SwaggerConfig.spanishDataServicesCustomizer().customise(esApi);
 
-        assertThat(esApi.getInfo().getTitle()).contains("Servicios de datos");
+        assertThat(esApi.getInfo().getTitle()).contains("Servicios de datos (SHOMAR Venezuela)");
+        assertThat(esApi.getInfo().getContact().getName()).isEqualTo("SHOMAR Venezuela");
         assertThat(esApi.getInfo().getDescription()).contains("shnayunav@shn.gob.ve");
         assertThat(esApi.getPaths().get("/nw/{version}/Get_in-force_NW_MessageIdentifiers").getGet().getSummary())
             .contains("Listar identificadores");
@@ -51,7 +52,8 @@ class SwaggerI18nTest {
         OpenAPI enApi = sampleOpenApi();
         SwaggerConfig.englishDataServicesCustomizer().customise(enApi);
 
-        assertThat(enApi.getInfo().getTitle()).contains("Data Services");
+        assertThat(enApi.getInfo().getTitle()).contains("Data Services (SHOMAR Venezuela)");
+        assertThat(enApi.getInfo().getContact().getName()).isEqualTo("SHOMAR Venezuela");
         assertThat(enApi.getInfo().getDescription()).contains("shnayunav@shn.gob.ve");
         assertThat(enApi.getPaths().get("/nw/{version}/Get_in-force_NW_MessageIdentifiers").getGet().getSummary())
             .contains("List in-force");
@@ -71,6 +73,7 @@ class SwaggerI18nTest {
             .contains("id=\"pisac-lang-es\"")
             .contains("id=\"pisac-lang-en\"")
             .contains("/v3/api-docs/datos")
-            .contains("/v3/api-docs/datos-en");
+            .contains("/v3/api-docs/datos-en")
+            .contains("(SHOMAR - Venezuela)");
     }
 }

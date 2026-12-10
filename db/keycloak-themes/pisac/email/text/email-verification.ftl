@@ -13,7 +13,7 @@ Este enlace es de uso único y expira en ${linkExpirationFormatter(linkExpiratio
 Si usted no creó una cuenta en PISAC, ignore este mensaje: la cuenta no se activará.
 --
 PISAC - Plataforma de Información de Seguridad Acuática
-Servicio de Hidrografía, Oceanografía, Meteorología y Cartografiado Náutico (SHN - Venezuela)
+Servicio de Hidrografía, Oceanografía, Meteorología y Cartografiado Náutico (SHOMAR - Venezuela)
 
 La plataforma PISAC está implementada únicamente para las aguas jurisdiccionales de la República Bolivariana de Venezuela.
 La disponibilidad de las advertencias de navegación en esta plataforma no exime a los capitanes de la obligación de recibir en el mar las advertencias de navegación a través de los sistemas de difusión oficiales, de conformidad con las disposiciones del Convenio SOLAS.
