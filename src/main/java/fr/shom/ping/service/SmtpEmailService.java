@@ -45,7 +45,7 @@ public class SmtpEmailService {
     @Value("${SMTP_FROM:shn_pisac@shn.gob.ve}")
     private String smtpFrom;
 
-    @Value("${SMTP_FROM_DISPLAY_NAME:PISAC - SHN Venezuela}")
+    @Value("${SMTP_FROM_DISPLAY_NAME:PISAC - SHOMAR Venezuela}")
     private String smtpFromDisplayName;
 
     public void sendEmail(EmailToSend emailToSend) {

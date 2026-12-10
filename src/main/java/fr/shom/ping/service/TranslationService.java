@@ -100,7 +100,7 @@ public class TranslationService {
 
     /** Siglas que se mantienen en mayúsculas. */
     private static final Set<String> ACRONYMS = Set.of(
-        "VE", "UTC", "HLV", "NAVAREA", "NAVTEX", "SHN", "OCHINA", "INEA", "AIS", "GPS", "VHF", "UHF", "MF", "HF", "MHZ", "KHZ",
+        "VE", "UTC", "HLV", "NAVAREA", "NAVTEX", "SHOMAR", "SHN", "OCHINA", "INEA", "AIS", "GPS", "VHF", "UHF", "MF", "HF", "MHZ", "KHZ",
         "ECDIS", "WGS84", "WGS", "NM", "MN", "I", "II", "III", "IV", "V", "N", "S", "E", "W", "NE", "NW", "SE", "SW", "PDVSA");
 
     /** Palabras tras las que viene un topónimo (se capitaliza el nombre para que el modelo no lo traduzca). */

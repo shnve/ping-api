@@ -57,9 +57,9 @@ public class SwaggerConfig {
     public OpenAPI customOpenAPI() {
         return new OpenAPI()
             .info(new Info()
-                .title("PISAC — Servicios de datos (SHN Venezuela)")
+                .title("PISAC — Servicios de datos (SHOMAR Venezuela)")
                 .description("Servicios de datos de PISAC: advertencias náuticas en OHI S-124 (REST /nw y SECOM IEC 63173-2).")
-                .contact(new Contact().name("SHN Venezuela").email("shnayunav@shn.gob.ve"))
+                .contact(new Contact().name("SHOMAR Venezuela").email("shnayunav@shn.gob.ve"))
                 .version("1.0"));
     }
 
@@ -130,13 +130,13 @@ public class SwaggerConfig {
         }
         openApi.getInfo()
             .title(english
-                ? "PISAC — Data Services (SHN Venezuela)"
-                : "PISAC — Servicios de datos (SHN Venezuela)")
+                ? "PISAC — Data Services (SHOMAR Venezuela)"
+                : "PISAC — Servicios de datos (SHOMAR Venezuela)")
             .description(english
                 ? "Public PISAC data services for navigational warnings compliant with IHO S-124 Edition 2.0.0: XML/GML REST API (/nw) and IEC 63173-2 SECOM service (/secom). Technical support: shnayunav@shn.gob.ve."
                 : "Servicios públicos de datos de PISAC para advertencias náuticas conforme a la norma OHI S-124 edición 2.0.0: API REST XML/GML (/nw) y servicio SECOM conforme a IEC 63173-2 (/secom). Soporte técnico: shnayunav@shn.gob.ve.")
             .version("1.0")
-            .contact(new Contact().name("SHN Venezuela").email("shnayunav@shn.gob.ve"));
+            .contact(new Contact().name("SHOMAR Venezuela").email("shnayunav@shn.gob.ve"));
 
         if (openApi.getTags() != null) {
             for (Tag tag : openApi.getTags()) {

@@ -30,13 +30,13 @@
 <tr><td align="center" style="padding:24px 12px;">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background-color:#ffffff;border:1px solid #E2E8F0;border-radius:12px;border-collapse:separate;overflow:hidden;font-family:'Source Sans 3','Segoe UI',Roboto,Arial,Helvetica,sans-serif;">
     <#-- Cabecera institucional igual a la de los correos del backend (PisacEmailTemplate.appendHeader) y al encabezado
-         del portal: SHN · OCHINA, línea fina gris y nombre de PISAC. Sin franja de gobierno (Ministerio y Armada): esa
+         del portal: SHOMAR · OCHINA, línea fina gris y nombre de PISAC. Sin franja de gobierno (Ministerio y Armada): esa
          imagen solo va en el pie del portal (identidad institucional, 14-nov-2026). El backend muestra los logos como
          imagen en línea; aquí van como texto (ver nota inicial). -->
     <tr>
         <td style="padding:20px 28px;background-color:#ffffff;">
             <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-                <td valign="middle" style="padding-right:14px;font-family:Montserrat,'Segoe UI',Arial,sans-serif;font-size:17px;line-height:1.1;font-weight:800;letter-spacing:0.3px;color:#002B5C;white-space:nowrap;">SHN &middot; OCHINA</td>
+                <td valign="middle" style="padding-right:14px;font-family:Montserrat,'Segoe UI',Arial,sans-serif;font-size:17px;line-height:1.1;font-weight:800;letter-spacing:0.3px;color:#002B5C;white-space:nowrap;">SHOMAR &middot; OCHINA</td>
                 <td valign="middle" style="padding-right:14px;">
                     <div style="width:1px;height:40px;font-size:0;line-height:0;background-color:#CBD5E1;"></div>
                 </td>
@@ -65,7 +65,7 @@
         <td style="padding:24px 32px;background-color:#F8FAFC;border-top:1px solid #E2E8F0;font-family:'Source Sans 3','Segoe UI',Roboto,Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#475569;">
             <p style="margin:0 0 12px 0;font-size:13px;line-height:1.45;color:#002B5C;">
                 <strong>Atentamente,<br>PISAC - Plataforma de Informaci&oacute;n de Seguridad Acu&aacute;tica</strong><br>
-                <span style="color:#475569;">Servicio de Hidrograf&iacute;a, Oceanograf&iacute;a, Meteorolog&iacute;a y Cartografiado N&aacute;utico (SHN - Venezuela)</span>
+                <span style="color:#475569;">Servicio de Hidrograf&iacute;a, Oceanograf&iacute;a, Meteorolog&iacute;a y Cartografiado N&aacute;utico (SHOMAR - Venezuela)</span>
             </p>
             <p style="margin:0 0 8px 0;font-size:11px;color:#64748B;">La plataforma PISAC est&aacute; implementada &uacute;nicamente para las aguas jurisdiccionales de la Rep&uacute;blica Bolivariana de Venezuela.</p>
             <p style="margin:0 0 8px 0;font-size:11px;color:#64748B;">La disponibilidad de las advertencias de navegaci&oacute;n en esta plataforma no exime a los capitanes de la obligaci&oacute;n de recibir en el mar las advertencias de navegaci&oacute;n a trav&eacute;s de los sistemas de difusi&oacute;n oficiales, de conformidad con las disposiciones del Convenio SOLAS.</p>
@@ -78,7 +78,7 @@
     </tr>
     <tr>
         <td align="center" style="padding:10px 24px;background-color:#001D3D;font-family:'Source Sans 3','Segoe UI',Roboto,Arial,Helvetica,sans-serif;font-size:11px;line-height:1.4;color:#DCE5F0;">
-            PISAC &middot; SHN Venezuela &middot; Correo autom&aacute;tico
+            PISAC &middot; SHOMAR Venezuela &middot; Correo autom&aacute;tico
         </td>
     </tr>
 </table>

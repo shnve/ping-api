@@ -109,7 +109,7 @@ public class GeoregulationAdminService {
     public static final String INSTITUTIONAL_SIGNATURE_TEXT =
         "\n\nAtentamente,\n\n" +
         "PISAC - Plataforma de Información de Seguridad Acuática\n" +
-        "Servicio de Hidrografía, Oceanografía, Meteorología y Cartografiado Náutico (SHN - Venezuela)\n\n" +
+        "Servicio de Hidrografía, Oceanografía, Meteorología y Cartografiado Náutico (SHOMAR - Venezuela)\n\n" +
         "La plataforma PISAC está implementada únicamente para las aguas jurisdiccionales de la República Bolivariana de Venezuela.\n\n" +
         "La disponibilidad de las advertencias de navegación en esta plataforma no exime a los capitanes de la obligación de recibir en el mar las advertencias de navegación a través de los sistemas de difusión oficiales, de conformidad con las disposiciones del Convenio SOLAS.\n\n" +
         "La plataforma PISAC presenta una selección de decretos marítimos. Para mayor información consultar las publicaciones de las autoridades competentes.\n\n" +
