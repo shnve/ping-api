@@ -52,6 +52,7 @@ class PasswordPolicyValidationTest {
     void enforcesLengthBoundaries() {
         assertThat(valid("Aa1!" + "b".repeat(5))).isFalse();   // 9
         assertThat(valid("Aa1!" + "b".repeat(6))).isTrue();    // 10
+        assertThat(valid("Test1177$$")).isTrue();              // 10 con repeticiones permitidas
         assertThat(valid("Aa1!" + "b".repeat(124))).isTrue();  // 128
         assertThat(valid("Aa1!" + "b".repeat(125))).isFalse(); // 129
     }
