@@ -11,12 +11,15 @@
 #   - PKCE (S256) obligatorio en el cliente ping-web.
 #   - Enlaces de un solo uso pedidos por el usuario: verificar correo 24 h y restablecer contraseña 30 min
 #     (Keycloak trae 5 min para ambos; un usuario que se registraba y no abría el correo a tiempo quedaba bloqueado).
+#   - Nombre visible del remitente SMTP (si el realm ya tiene smtpServer.from configurado): por defecto
+#     «PISAC - SHOMAR Venezuela» (sobrescribible con KC_SMTP_DISPLAY_NAME, p. ej. «PISAC - SHOMAR Venezuela (DEV)»).
 #
 # El portal (ping-web) aplica la misma inactividad: avisa 2 min antes y cierra la sesión (ver session-activity.service.ts).
 # Si se cambian los tiempos aquí, cambiar también environment.keycloak.idleTimeoutMinutes en ping-web.
 #
 # Idempotente: se puede ejecutar varias veces. Uso (en el servidor, desde ping-api/db):
-#   KC_ADMIN_PASSWORD='***' ./keycloak-seguridad-sesion.sh            # contenedor por defecto: ping_keycloak
+#   KC_ADMIN_PASSWORD='***' ./keycloak-seguridad-sesion.sh                                                     # producción
+#   KC_ADMIN_PASSWORD='***' KC_SMTP_DISPLAY_NAME='PISAC - SHOMAR Venezuela (DEV)' ./keycloak-seguridad-sesion.sh # desarrollo
 #   KC_ADMIN_PASSWORD='***' ./keycloak-seguridad-sesion.sh otro_contenedor
 # =====================================================================================================================
 set -euo pipefail
@@ -29,6 +32,7 @@ KCADM=(docker exec -i "$CONTAINER" /opt/keycloak/bin/kcadm.sh)
 PASSWORD_POLICY='length(10) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1) and regexPattern(^[A-Za-z0-9!@#$%^&*\x28\x29_=+.,?-]{10,128}$) and notUsername(undefined) and notEmail(undefined) and passwordHistory(5) and passwordBlacklist(pisac-blacklist.txt)'
 VERIFY_EMAIL_LIFESPAN=86400        # 24 h
 RESET_CREDENTIALS_LIFESPAN=1800    # 30 min
+KC_SMTP_DISPLAY_NAME="${KC_SMTP_DISPLAY_NAME:-PISAC - SHOMAR Venezuela}"
 
 KC_SERVER_URL="${KC_SERVER_URL:-http://localhost:8080/auth}"
 "${KCADM[@]}" config credentials --server "$KC_SERVER_URL" --realm master --user "$KC_ADMIN" --password "$KC_ADMIN_PASSWORD"
@@ -94,10 +98,20 @@ for REALM in ping-pro ping-public; do
   echo ">> $REALM: enlaces de verificación de correo 24 h y de restablecer contraseña 30 min"
   echo "{\"attributes\":{\"actionTokenGeneratedByUserLifespan.verify-email\":\"$VERIFY_EMAIL_LIFESPAN\",\"actionTokenGeneratedByUserLifespan.reset-credentials\":\"$RESET_CREDENTIALS_LIFESPAN\"}}" \
     | "${KCADM[@]}" update "realms/$REALM" -f - --merge
+
+  # PISAC: mantener alineado el nombre institucional del remitente SMTP (From y Reply-To) sin tocar credenciales SMTP
+  # ni crear un bloque smtpServer incompleto en entornos locales donde el correo aún no se ha configurado.
+  SMTP_FROM_CHECK=$("${KCADM[@]}" get "realms/$REALM" --fields smtpServer 2>/dev/null | grep -E '"from"\s*:' || true)
+  if [ -n "$SMTP_FROM_CHECK" ]; then
+    echo ">> $REALM: remitente SMTP -> $KC_SMTP_DISPLAY_NAME"
+    "${KCADM[@]}" update "realms/$REALM" \
+      -s "smtpServer.fromDisplayName=$KC_SMTP_DISPLAY_NAME" \
+      -s "smtpServer.replyToDisplayName=$KC_SMTP_DISPLAY_NAME"
+  fi
 done
 
 echo ">> Listo. Verificación:"
 for REALM in ping-pro ping-public; do
   "${KCADM[@]}" get "realms/$REALM" --fields ssoSessionIdleTimeout,ssoSessionMaxLifespan,revokeRefreshToken,bruteForceProtected,failureFactor,passwordPolicy
-  "${KCADM[@]}" get "realms/$REALM" | grep -E 'actionTokenGeneratedByUserLifespan\.' || true
+  "${KCADM[@]}" get "realms/$REALM" | grep -E 'actionTokenGeneratedByUserLifespan\.|"fromDisplayName"|"replyToDisplayName"' || true
 done
