@@ -17,16 +17,14 @@ import static fr.shom.ping.model.enums.MaritimeServiceType.SEMAPHORE;
  * PISAC: determina si un usuario institucional ({@link ServiceUser}) pertenece a uno de los tres organismos
  * asociados destinatarios del Manual de Usuario Institucional (<b>OCHINA</b>, <b>Guardacostas</b> o <b>INEA</b>).
  *
- * <p>Excluye explícitamente cualquier organismo del propio SHOMAR / SHN o Base Científica Naval (incluso cuando en
- * base de datos conserve temporalmente el tipo {@code LIGHTHOUSES_AND_BEACONS}).</p>
+ * <p>Evalúa exclusivamente {@code name} y {@code type} del {@link MaritimeService} (ignorando {@code productionAgency},
+ * ya que en base de datos los organismos asociados traen {@code production_agency = 'SHOMAR'}). Excluye explícitamente
+ * cualquier dependencia cuyo {@code name} contenga {@code SHOMAR}, {@code SHN} o {@code BASE CIENT}.</p>
  */
 @Component
 public class InstitutionalManualEligibility {
 
     private static final Pattern COMBINING_DIACRITICS = Pattern.compile("\\p{M}+");
-    private static final Pattern SHOMAR_INTERNAL_TOKEN = Pattern.compile("(?<![A-Z0-9])(SHN|SHOMAR)(?![A-Z0-9])");
-    private static final Pattern OCHINA_TOKEN = Pattern.compile("(?<![A-Z0-9])OCHINA(?![A-Z0-9])");
-    private static final Pattern INEA_TOKEN = Pattern.compile("(?<![A-Z0-9])INEA(?![A-Z0-9])");
 
     public boolean isEligible(ProUser proUser) {
         if (!(proUser instanceof ServiceUser serviceUser)) {
@@ -41,47 +39,34 @@ public class InstitutionalManualEligibility {
         }
 
         final String normalizedName = normalizeForMatch(service.getName());
-        final String normalizedAgency = normalizeForMatch(service.getProductionAgency());
         final MaritimeServiceType type = service.getType();
 
-        // PISAC: exclusión explícita de dependencias propias de SHN / SHOMAR y Base Científica Naval
-        if (isExcludedShomarInternal(normalizedName) || isExcludedShomarInternal(normalizedAgency)) {
+        // PISAC: exclusión explícita por nombre de dependencias propias de SHOMAR / SHN y Base Científico Naval
+        if (isExcludedShomarInternalName(normalizedName)) {
             return false;
         }
 
-        // 1. INEA: Capitanías de Puerto (type == CAPTAINCY) o mención explícita de INEA en nombre / agencia
-        if (type == CAPTAINCY || containsInea(normalizedName) || containsInea(normalizedAgency)) {
+        // 1. INEA: Capitanías de Puerto (type == CAPTAINCY) o nombre con INEA
+        if (type == CAPTAINCY || normalizedName.contains("INEA")) {
             return true;
         }
 
-        // 2. Guardacostas: Estaciones/Comandos de Guardacostas (type == SEMAPHORE) o GUARDACOSTAS / CGUARD
-        if (type == SEMAPHORE || containsCoastGuard(normalizedName) || containsCoastGuard(normalizedAgency)) {
+        // 2. Guardacostas: Estaciones/Comandos de Guardacostas (type == SEMAPHORE) o nombre con GUARDACOSTAS / CGUARD
+        if (type == SEMAPHORE || normalizedName.contains("GUARDACOSTAS") || normalizedName.contains("CGUARD")) {
             return true;
         }
 
-        // 3. OCHINA: mención explícita de OCHINA en nombre o agencia de producción
-        return containsOchina(normalizedName) || containsOchina(normalizedAgency);
+        // 3. OCHINA: nombre con OCHINA
+        return normalizedName.contains("OCHINA");
     }
 
-    private static boolean isExcludedShomarInternal(String normalizedText) {
-        if (StringUtils.isBlank(normalizedText)) {
+    private static boolean isExcludedShomarInternalName(String normalizedName) {
+        if (StringUtils.isBlank(normalizedName)) {
             return false;
         }
-        return SHOMAR_INTERNAL_TOKEN.matcher(normalizedText).find()
-            || normalizedText.contains("BASE CIENT");
-    }
-
-    private static boolean containsInea(String normalizedText) {
-        return StringUtils.isNotBlank(normalizedText) && INEA_TOKEN.matcher(normalizedText).find();
-    }
-
-    private static boolean containsCoastGuard(String normalizedText) {
-        return StringUtils.isNotBlank(normalizedText)
-            && (normalizedText.contains("GUARDACOSTAS") || normalizedText.contains("CGUARD"));
-    }
-
-    private static boolean containsOchina(String normalizedText) {
-        return StringUtils.isNotBlank(normalizedText) && OCHINA_TOKEN.matcher(normalizedText).find();
+        return normalizedName.contains("SHOMAR")
+            || normalizedName.contains("SHN")
+            || normalizedName.contains("BASE CIENT");
     }
 
     static String normalizeForMatch(String value) {

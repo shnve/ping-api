@@ -12,6 +12,7 @@ import static fr.shom.ping.model.enums.MaritimeServiceType.AUTHORITY;
 import static fr.shom.ping.model.enums.MaritimeServiceType.CAPTAINCY;
 import static fr.shom.ping.model.enums.MaritimeServiceType.LIGHTHOUSES_AND_BEACONS;
 import static fr.shom.ping.model.enums.MaritimeServiceType.NATIONAL_DELEGATED_COORDINATOR;
+import static fr.shom.ping.model.enums.MaritimeServiceType.OLD_USERS;
 import static fr.shom.ping.model.enums.MaritimeServiceType.SEMAPHORE;
 import static fr.shom.ping.model.enums.MaritimeServiceType.SHOM_GEOGRAPHIC_AREA;
 import static fr.shom.ping.model.enums.ProUserRole.FUNCTIONAL_ADMIN;
@@ -24,18 +25,20 @@ class InstitutionalManualEligibilityTest {
 
     @ParameterizedTest
     @CsvSource({
-        "INEA-Capitanía  Maracaibo, INEA, CAPTAINCY",
-        "Capitanía de Puerto de La Guaira, , CAPTAINCY",
-        "INEA Sede Central, Autoridad Acuática INEA, AUTHORITY",
-        "CGUARD-Guardacostas Carúpano , Comando de Guardacostas, SEMAPHORE",
-        "Estación Principal de Guardacostas La Guaira, , SEMAPHORE",
-        "Comando de Guardacostas, Armada Bolivariana, AUTHORITY",
-        "OCHINA-Subdelegación La Guaira, OCHINA, LIGHTHOUSES_AND_BEACONS",
-        "OCHINA-Subdelegación Puerto  La Cruz, , LIGHTHOUSES_AND_BEACONS",
-        "OCHINA-Subdelegación Pampatar, , LIGHTHOUSES_AND_BEACONS",
-        "Subdelegación Maracaibo, OCHINA, AUTHORITY"
+        "INEA-Capitanía Apure, SHOMAR, CAPTAINCY",
+        "INEA-Capitanía  Maracaibo, SHOMAR, CAPTAINCY",
+        "Capitanía de Puerto de La Guaira, SHOMAR, CAPTAINCY",
+        "INEA Sede Central, SHOMAR, AUTHORITY",
+        "CGUARD-Guardacostas La Guaira, SHOMAR, SEMAPHORE",
+        "CGUARD-Guardacostas Carúpano , SHOMAR, SEMAPHORE",
+        "Estación Principal de Guardacostas La Guaira, SHOMAR, SEMAPHORE",
+        "Comando de Guardacostas, SHOMAR, AUTHORITY",
+        "OCHINA-Subdelegación La Guaira, SHOMAR, LIGHTHOUSES_AND_BEACONS",
+        "OCHINA-Subdelegación Puerto  La Cruz, SHOMAR, LIGHTHOUSES_AND_BEACONS",
+        "OCHINA-Subdelegación Pampatar, , LIGHTHOUSES_AND_BEACONS"
     })
-    void returnsTrueForIneaCoastGuardAndOchinaServiceUsers(String name, String agency, MaritimeServiceType type) {
+    void returnsTrueForIneaCoastGuardAndOchinaEvenWhenProductionAgencyIsShomar(
+        String name, String agency, MaritimeServiceType type) {
         MaritimeService ms = MaritimeService.builder()
             .name(name)
             .productionAgency(agency)
@@ -51,19 +54,20 @@ class InstitutionalManualEligibilityTest {
 
     @ParameterizedTest
     @CsvSource({
-        "SHN - AN, SHN, NATIONAL_DELEGATED_COORDINATOR",
         "SHOMAR - AN, SHOMAR, NATIONAL_DELEGATED_COORDINATOR",
+        "SHN - AN, SHN, NATIONAL_DELEGATED_COORDINATOR",
         "SHOMAR - Cartografía, SHOMAR, SHOM_GEOGRAPHIC_AREA",
+        "SHOMAR-Estación Hidrográfica Pampatar, SHOMAR, LIGHTHOUSES_AND_BEACONS",
+        "SHOMAR-Base Científico Naval Simón Bolívar, SHOMAR, LIGHTHOUSES_AND_BEACONS",
         "SHN-EHPF, SHN, LIGHTHOUSES_AND_BEACONS",
-        "SHOMAR-EHMCBO, SHOMAR, LIGHTHOUSES_AND_BEACONS",
-        "SHN - Estación Hidrográfica Cumaná, , LIGHTHOUSES_AND_BEACONS",
         "Base Científica Naval Simón Bolívar, Armada Bolivariana, LIGHTHOUSES_AND_BEACONS",
-        "Base Cientifica Naval, , LIGHTHOUSES_AND_BEACONS",
-        "División de Balizamiento, SHOMAR - OCHINA, LIGHTHOUSES_AND_BEACONS",
-        "Faros Genéricos Independientes, , LIGHTHOUSES_AND_BEACONS",
-        "Autoridad Portuaria Externa, Bolipuertos, AUTHORITY"
+        "Usuarios antiguos, , OLD_USERS",
+        "Usuarios antiguos, OCHINA, OLD_USERS",
+        "Faros Genéricos Independientes, OCHINA, LIGHTHOUSES_AND_BEACONS",
+        "Autoridad Portuaria Externa, INEA, AUTHORITY"
     })
-    void returnsFalseForShomarShnScientificBaseAndUnrelatedAgencies(String name, String agency, MaritimeServiceType type) {
+    void returnsFalseForShomarShnScientificBaseOldUsersAndAgencyOnlyMatches(
+        String name, String agency, MaritimeServiceType type) {
         MaritimeService ms = MaritimeService.builder()
             .name(name)
             .productionAgency(agency)
