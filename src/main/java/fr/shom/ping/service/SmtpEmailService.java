@@ -20,6 +20,7 @@ import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.Resource;
 import org.springframework.mail.MailAuthenticationException;
 import org.springframework.mail.MailParseException;
 import org.springframework.mail.MailPreparationException;
@@ -235,5 +236,92 @@ public class SmtpEmailService {
         }
 
         return mailSender;
+    }
+
+    // PISAC: costura package-private para pruebas unitarias de armado de MimeMessage sin conexión SMTP externa
+    JavaMailSenderImpl createMailSender() {
+        return buildMailSender();
+    }
+
+    /**
+     * PISAC: envía un correo institucional maquetado con {@link PisacEmailTemplate} (cabecera SHOMAR, logo en línea
+     * {@code cid:pisac-logo} y versión texto plano) incluyendo un recurso adjunto (ej. manual de usuario en PDF).
+     *
+     * @return {@code true} únicamente si el mensaje fue entregado al servidor SMTP sin excepciones.
+     */
+    public boolean sendEmailWithAttachment(EmailToSend emailToSend, String attachmentFilename, Resource attachmentResource,
+        String contentType) {
+        if (emailToSend == null || StringUtils.isBlank(emailToSend.getRecipients())) {
+            log.warn("No se puede enviar correo con adjunto: destinatario vacío");
+            return false;
+        }
+        if (attachmentResource == null || !attachmentResource.exists()) {
+            log.error("No se puede enviar correo con adjunto: el recurso '{}' no existe", attachmentFilename);
+            return false;
+        }
+
+        final String[] recipients = Arrays.stream(emailToSend.getRecipients().split("[,;]"))
+            .map(String::trim)
+            .filter(StringUtils::isNotBlank)
+            .filter(address -> {
+                final boolean valid = EmailValidator.getInstance().isValid(address);
+                if (!valid) {
+                    log.warn("Destinatario de correo descartado por formato inválido: '{}'", address);
+                }
+                return valid;
+            })
+            .toArray(String[]::new);
+
+        if (recipients.length == 0) {
+            log.warn("No se encontraron destinatarios válidos en '{}'", emailToSend.getRecipients());
+            return false;
+        }
+
+        final String subject = StringUtils.normalizeSpace(StringEscapeUtils.unescapeHtml4(
+            StringUtils.defaultIfBlank(emailToSend.getSubject(), "Notificación PISAC")));
+        final String safeFilename = StringUtils.defaultIfBlank(StringUtils.trimToNull(attachmentFilename), "adjunto.pdf");
+        final String safeContentType = StringUtils.defaultIfBlank(StringUtils.trimToNull(contentType), "application/pdf");
+
+        try {
+            JavaMailSenderImpl mailSender = createMailSender();
+            MimeMessage mimeMessage = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, MimeMessageHelper.MULTIPART_MODE_MIXED_RELATED,
+                StandardCharsets.UTF_8.name());
+
+            if (StringUtils.isNotBlank(smtpFromDisplayName)) {
+                helper.setFrom(new InternetAddress(smtpFrom, smtpFromDisplayName, StandardCharsets.UTF_8.name()));
+            } else {
+                helper.setFrom(smtpFrom);
+            }
+
+            helper.setTo(recipients);
+            helper.setSubject(subject);
+            mimeMessage.setHeader("Auto-Submitted", "auto-generated");
+            mimeMessage.setHeader("X-Auto-Response-Suppress", "All");
+
+            final String body = StringUtils.defaultString(emailToSend.getBody());
+            if (emailTemplate.isAlreadyRendered(body)) {
+                helper.setText(body, true);
+            } else {
+                final String safeContent = emailTemplate.sanitizeContent(stripLegacyLayout(body));
+                final boolean withLogo = emailTemplate.logo().exists();
+                helper.setText(emailTemplate.renderText(subject, safeContent),
+                    emailTemplate.renderHtml(subject, safeContent, withLogo));
+                if (withLogo) {
+                    helper.addInline(PisacEmailTemplate.LOGO_CID, emailTemplate.logo(), PisacEmailTemplate.LOGO_CONTENT_TYPE);
+                }
+            }
+
+            helper.addAttachment(safeFilename, attachmentResource, safeContentType);
+
+            mailSender.send(mimeMessage);
+            log.info("Correo SMTP con adjunto '{}' enviado exitosamente a {} con asunto '{}'",
+                safeFilename, Arrays.toString(recipients), subject);
+            return true;
+        } catch (Exception ex) {
+            log.error("Error al enviar correo SMTP con adjunto '{}' a '{}' con asunto '{}': {}",
+                safeFilename, emailToSend.getRecipients(), subject, ex.getMessage(), ex);
+            return false;
+        }
     }
 }

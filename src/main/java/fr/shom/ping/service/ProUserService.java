@@ -23,6 +23,7 @@ import fr.shom.ping.model.dto.CreateServiceUserDto;
 import fr.shom.ping.model.dto.ProUserEditDto;
 import fr.shom.ping.model.dto.ProUserSearchDto;
 import fr.shom.ping.model.enums.MaritimeServiceType;
+import fr.shom.ping.properties.UserManualProperties;
 import fr.shom.ping.repository.ProUserRepository;
 import fr.shom.ping.repository.ServiceUserRepository;
 import fr.shom.ping.repository.UserRepository;
@@ -36,6 +37,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -64,15 +66,27 @@ public class ProUserService extends AbstractProUserService {
     private final AreaService areaService;
     private final MaritimeServiceService maritimeServiceService;
     private final EntityManager entityManager;
+    private final UserManualProperties userManualProperties;
+    private final InstitutionalManualEligibility institutionalManualEligibility;
 
+    @Autowired
     public ProUserService(ProUserRepository proUserRepository, KeycloakService keycloakService, ServiceUserRepository serviceUserRepository,
-        UserRepository userRepository, AreaService areaService, MaritimeServiceService maritimeServiceService, EntityManager entityManager) {
+        UserRepository userRepository, AreaService areaService, MaritimeServiceService maritimeServiceService, EntityManager entityManager,
+        UserManualProperties userManualProperties, InstitutionalManualEligibility institutionalManualEligibility) {
         super(proUserRepository, keycloakService);
         this.serviceUserRepository = serviceUserRepository;
         this.userRepository = userRepository;
         this.areaService = areaService;
         this.maritimeServiceService = maritimeServiceService;
         this.entityManager = entityManager;
+        this.userManualProperties = userManualProperties;
+        this.institutionalManualEligibility = institutionalManualEligibility;
+    }
+
+    ProUserService(ProUserRepository proUserRepository, KeycloakService keycloakService, ServiceUserRepository serviceUserRepository,
+        UserRepository userRepository, AreaService areaService, MaritimeServiceService maritimeServiceService, EntityManager entityManager) {
+        this(proUserRepository, keycloakService, serviceUserRepository, userRepository, areaService,
+            maritimeServiceService, entityManager, null, null);
     }
 
     public AuthenticatedProUserDto me(String email) {
@@ -228,6 +242,14 @@ public class ProUserService extends AbstractProUserService {
             identifier += existingEmails;
         }
         proUser.setIdentifier(identifier);
+
+        // PISAC (v1.0.5): marcar entrega pendiente del manual PDF solo para usuarios nuevos de OCHINA, Guardacostas o INEA
+        if (userManualProperties != null
+            && userManualProperties.isEnabled()
+            && institutionalManualEligibility != null
+            && institutionalManualEligibility.isEligible(proUser)) {
+            proUser.setManualDeliveryPending(true);
+        }
 
         this.proUserRepository.save(proUser);
     }

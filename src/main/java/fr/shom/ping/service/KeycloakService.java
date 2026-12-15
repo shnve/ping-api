@@ -39,6 +39,8 @@ public class KeycloakService {
     /** PISAC: claves i18n (es.json / en.json) que el portal muestra tal cual. */
     public static final String PRO_USER_KEYCLOAK_ACCOUNT_NOT_FOUND = "message.error.api.pro-user-keycloak-account-not-found";
     public static final String PRO_USER_EMAIL_ALREADY_USED = "message.error.api.pro-user-email-already-used";
+    public static final String ACTION_VERIFY_EMAIL = "VERIFY_EMAIL";
+    public static final String ACTION_UPDATE_PASSWORD = "UPDATE_PASSWORD";
 
     private static final String WEB_CLIENT_ID = "ping-web";
 
@@ -76,9 +78,11 @@ public class KeycloakService {
         UserRepresentation userRepresentation = new UserRepresentation();
         userRepresentation.setUsername(user.getEmail());
         userRepresentation.setEmail(user.getEmail());
-        userRepresentation.setEmailVerified(true);
+        // PISAC (v1.0.5): nace con emailVerified=false y ambas acciones para verificar correo y definir clave en un único correo
+        userRepresentation.setEmailVerified(false);
         userRepresentation.setEnabled(true);
         userRepresentation.singleAttribute("locale", "es");
+        userRepresentation.setRequiredActions(List.of(ACTION_VERIFY_EMAIL, ACTION_UPDATE_PASSWORD));
         Response response = proRealmResource.users().create(userRepresentation);
         if (response.getStatus() != CREATED.value()) {
             KeycloakError keycloakError = response.readEntity(KeycloakError.class);
@@ -103,8 +107,10 @@ public class KeycloakService {
             .add(singletonList(roleRepresentation));
 
         try {
-            sendUpdatePasswordEmail(UUID.fromString(keycloakId));
-            log.info("Correo de configuracion de contrasena enviado automaticamente al usuario profesional: {}", user.getEmail());
+            proRealmResource.users()
+                .get(keycloakId)
+                .executeActionsEmail(WEB_CLIENT_ID, portalRedirectUri(), List.of(ACTION_VERIFY_EMAIL, ACTION_UPDATE_PASSWORD));
+            log.info("Correo de verificacion y configuracion de contrasena enviado automaticamente al usuario profesional: {}", user.getEmail());
         } catch (Exception e) {
             log.error("No se pudo enviar el correo de configuracion de contrasena al usuario profesional {}: {}", user.getEmail(), e.getMessage());
         }
@@ -219,16 +225,22 @@ public class KeycloakService {
 
     public void sendUpdatePasswordEmail(UUID keycloakId) {
         UserResource userResource = proRealmResource.users().get(keycloakId.toString());
+        boolean includeVerifyEmail = false;
         try {
             UserRepresentation rep = userResource.toRepresentation();
-            if (rep.getAttributes() == null || !rep.getAttributes().containsKey("locale")) {
+            includeVerifyEmail = rep != null && !Boolean.TRUE.equals(rep.isEmailVerified());
+            if (rep != null && (rep.getAttributes() == null || !rep.getAttributes().containsKey("locale"))) {
                 rep.singleAttribute("locale", "es");
                 userResource.update(rep);
             }
         } catch (Exception e) {
             log.warn("No se pudo asegurar locale es para usuario {}: {}", keycloakId, e.getMessage());
         }
-        executeUpdatePasswordAction(userResource);
+        if (includeVerifyEmail) {
+            userResource.executeActionsEmail(WEB_CLIENT_ID, portalRedirectUri(), List.of(ACTION_VERIFY_EMAIL, ACTION_UPDATE_PASSWORD));
+        } else {
+            executeUpdatePasswordAction(userResource);
+        }
     }
 
     public void sendUpdatePasswordEmailPublicUser(UUID keycloakId) {

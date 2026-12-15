@@ -143,6 +143,13 @@ ping:
     email-front-link-root: ${ping.portal-url}
     email-access-infosource-link: /infosource/tables/
 
+  # PISAC: envío automático de manual de usuario PDF tras verificación de correo (OCHINA, Guardacostas e INEA)
+  user-manual:
+    enabled: ${USER_MANUAL_DELIVERY_ENABLED:true}
+    pdf-path: ${USER_MANUAL_PDF_PATH:classpath:manual/manual-usuario-institucional-pisac.pdf}
+    attachment-filename: Manual_Usuario_Institucional_PISAC_SHOMAR.pdf
+    poll-delay-ms: ${USER_MANUAL_POLL_DELAY_MS:60000}
+
   survey-external-analysis-mail:
     email-subject: "Análisis Cartonaut terminado"
     email-body-end-with-critical-probes: "Tras su solicitud de {{surveyType}} del {{dateTime}}, el robot Cartonaut ha encontrado profundidades muy inferiores a las indicadas en las cartas. Es necesario reportar estas profundidades sin demora.<br/><a href=\"{{link}}\">Ver el resultado</a> del análisis de Cartonaut, incluyendo la propuesta de reporte."
