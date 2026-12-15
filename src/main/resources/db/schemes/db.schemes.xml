@@ -87,4 +87,5 @@
     <include file="classpath:db/schemes/db.schemes-shn-approval.xml" />
     <include file="classpath:db/data/db.data-shn-en-vigencia.xml" />
     <include file="classpath:db/data/db.data-shomar-rebrand.xml" />
+    <include file="classpath:db/schemes/db.schemes-shomar-user-manual-onboarding.xml" />
 </databaseChangeLog>
