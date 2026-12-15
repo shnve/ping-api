@@ -1,5 +1,6 @@
 package fr.shom.ping;
 
+import fr.shom.ping.model.predicate.SecomSummarySearchCriteria;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
@@ -215,6 +216,13 @@ public class SwaggerConfig {
             op.setDescription(english
                 ? "Returns the supported S-100 data product types, container types, and protocol capabilities of the SECOM service instance."
                 : "Devuelve los tipos de productos S-100, contenedores soportados y capacidades de la instancia SECOM.");
+        } else if (path.endsWith("/v1/object/summary")) {
+            op.setSummary(english
+                ? "List in-force S-124 navigational warning summaries from SECOM instance"
+                : "Listar resúmenes de advertencias náuticas S-124 en vigencia desde la instancia SECOM");
+            op.setDescription(english
+                ? "All query parameters are optional. Returns lightweight SummaryObject metadata (UUID dataReference, dataset identifier, localized name, ZIP size in bytes, and UTC lastModifiedDate) for in-force navigational warnings matching optional WKT spatial (EPSG:4326, axis order: longitude latitude) and UTC temporal filters."
+                : "Todos los parámetros de consulta son opcionales. Devuelve metadatos ligeros SummaryObject (UUID dataReference, identificador del dataset, nombre localizado, tamaño del ZIP en bytes y lastModifiedDate en UTC) de las advertencias náuticas en vigencia que coinciden con los filtros opcionales espacial WKT (EPSG:4326, orden de ejes: longitud latitud) y temporal UTC.");
         } else if (path.endsWith("/v1/object")) {
             op.setSummary(english
                 ? "Obtain signed S-124 navigational warning packages from SECOM instance"
@@ -284,6 +292,27 @@ public class SwaggerConfig {
             case "productVersion" -> param.setDescription(english
                 ? "Product specification version based on S-100"
                 : "Versión de la especificación de producto basada en S-100");
+            case "geometry" -> {
+                param.setDescription(english
+                    ? "Optional search geometry in WKT or EWKT (EPSG:4326, GIS axis order: longitude latitude)"
+                    : "Geometría opcional de búsqueda en WKT o EWKT (EPSG:4326, orden de ejes GIS: longitud latitud)");
+                param.setExample(SecomSummarySearchCriteria.VENEZUELA_WKT_EXAMPLE);
+            }
+            case "unlocode" -> param.setDescription(english
+                ? "Optional UN/LOCODE (5 uppercase letters; not supported for S-124 warnings, use geometry instead)"
+                : "Código UN/LOCODE opcional (5 letras mayúsculas; no soportado para advertencias S-124, utilice geometry)");
+            case "validFrom" -> {
+                param.setDescription(english
+                    ? "Optional UTC validity start instant (ISO 8601 basic YYYYMMDDThhmmssZ or extended YYYY-MM-DDThh:mm:ssZ)"
+                    : "Instante inicial opcional de vigencia en UTC (ISO 8601 básico YYYYMMDDThhmmssZ o extendido YYYY-MM-DDThh:mm:ssZ)");
+                param.setExample("2026-01-01T00:00:00Z");
+            }
+            case "validTo" -> {
+                param.setDescription(english
+                    ? "Optional UTC validity end instant (ISO 8601 basic YYYYMMDDThhmmssZ or extended YYYY-MM-DDThh:mm:ssZ)"
+                    : "Instante final opcional de vigencia en UTC (ISO 8601 básico YYYYMMDDThhmmssZ o extendido YYYY-MM-DDThh:mm:ssZ)");
+                param.setExample("2026-12-31T23:59:59Z");
+            }
             case "page" -> param.setDescription(english
                 ? "Requested pagination page"
                 : "Número de página solicitado");
@@ -321,6 +350,19 @@ public class SwaggerConfig {
                     ? "Cannot get capability for serviceInstanceId: {serviceInstanceId}"
                     : "No se pudieron obtener las capacidades para serviceInstanceId: {serviceInstanceId}");
             }
+        } else if (path.endsWith("/v1/object/summary")) {
+            switch (code) {
+                case "200" -> resp.setDescription(english
+                    ? "Paginated list of in-force S-124 navigational warning summaries matching the query filters."
+                    : "Lista paginada de resúmenes de advertencias náuticas S-124 en vigencia que coinciden con los filtros.");
+                case "400" -> resp.setDescription(english ? "Incorrect request" : "Solicitud incorrecta");
+                case "403" -> resp.setDescription(english
+                    ? "Not authorized to access requested information"
+                    : "No autorizado para acceder a la información solicitada");
+                case "404" -> resp.setDescription(english ? "Information not found" : "Información no encontrada");
+                default -> {
+                }
+            }
         } else if (path.endsWith("/v1/object")) {
             switch (code) {
                 case "200" -> resp.setDescription(english
@@ -351,6 +393,18 @@ public class SwaggerConfig {
             case "productVersion" -> propSchema.setDescription(english
                 ? "Product version based on S-100"
                 : "Versión del producto basada en S-100");
+            case "geometry" -> propSchema.setDescription(english
+                ? "Search geometry in WKT/EWKT (EPSG:4326, axis order: longitude latitude)"
+                : "Geometría de búsqueda en WKT/EWKT (EPSG:4326, orden de ejes: longitud latitud)");
+            case "unlocode" -> propSchema.setDescription(english
+                ? "UN/LOCODE (not supported for S-124 warnings; use geometry)"
+                : "UN/LOCODE (no soportado para advertencias S-124; utilice geometry)");
+            case "validFrom" -> propSchema.setDescription(english
+                ? "Start of validity window in UTC (ISO 8601)"
+                : "Inicio de ventana de vigencia en UTC (ISO 8601)");
+            case "validTo" -> propSchema.setDescription(english
+                ? "End of validity window in UTC (ISO 8601)"
+                : "Fin de ventana de vigencia en UTC (ISO 8601)");
             case "page" -> propSchema.setDescription(english
                 ? "Pagination page requested"
                 : "Página solicitada");

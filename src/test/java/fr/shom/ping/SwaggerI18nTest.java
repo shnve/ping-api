@@ -22,9 +22,22 @@ class SwaggerI18nTest {
             .addParametersItem(new Parameter().name("lang"))
             .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
 
+        Operation secomSummary = new Operation()
+            .addParametersItem(new Parameter().name("serviceInstanceId"))
+            .addParametersItem(new Parameter().name("geometry"))
+            .addParametersItem(new Parameter().name("validFrom"))
+            .addParametersItem(new Parameter().name("validTo"))
+            .addParametersItem(new Parameter().name("unlocode"))
+            .responses(new ApiResponses()
+                .addApiResponse("200", new ApiResponse())
+                .addApiResponse("400", new ApiResponse())
+                .addApiResponse("403", new ApiResponse())
+                .addApiResponse("404", new ApiResponse()));
+
         Operation secomObject = new Operation()
             .addParametersItem(new Parameter().name("serviceInstanceId"))
             .addParametersItem(new Parameter().name("dataReference"))
+            .addParametersItem(new Parameter().name("geometry"))
             .responses(new ApiResponses()
                 .addApiResponse("200", new ApiResponse())
                 .addApiResponse("400", new ApiResponse()));
@@ -33,6 +46,7 @@ class SwaggerI18nTest {
             .tags(List.of(new Tag().name("S-124"), new Tag().name("Secom")))
             .paths(new Paths()
                 .addPathItem("/nw/{version}/Get_in-force_NW_MessageIdentifiers", new PathItem().get(nwIdentifiers))
+                .addPathItem("/secom/{serviceInstanceId}/v1/object/summary", new PathItem().get(secomSummary))
                 .addPathItem("/secom/{serviceInstanceId}/v1/object", new PathItem().get(secomObject)));
     }
 
@@ -48,6 +62,11 @@ class SwaggerI18nTest {
             .contains("Listar identificadores");
         assertThat(esApi.getPaths().get("/secom/{serviceInstanceId}/v1/object").getGet().getResponses().get("400").getDescription())
             .isEqualTo("Solicitud incorrecta");
+        assertThat(esApi.getPaths().get("/secom/{serviceInstanceId}/v1/object/summary").getGet().getSummary())
+            .contains("en vigencia")
+            .doesNotContainIgnoringCase("en vigor");
+        assertThat(esApi.getPaths().get("/secom/{serviceInstanceId}/v1/object/summary").getGet().getParameters().get(1).getExample())
+            .isEqualTo("POLYGON((-67.2 10.5, -66.7 10.5, -66.7 10.8, -67.2 10.8, -67.2 10.5))");
 
         OpenAPI enApi = sampleOpenApi();
         SwaggerConfig.englishDataServicesCustomizer().customise(enApi);
@@ -61,6 +80,10 @@ class SwaggerI18nTest {
             .contains("optional; leave empty to return all series");
         assertThat(enApi.getPaths().get("/secom/{serviceInstanceId}/v1/object").getGet().getResponses().get("400").getDescription())
             .isEqualTo("Incorrect request");
+        assertThat(enApi.getPaths().get("/secom/{serviceInstanceId}/v1/object/summary").getGet().getSummary())
+            .contains("in-force");
+        assertThat(enApi.getPaths().get("/secom/{serviceInstanceId}/v1/object/summary").getGet().getParameters().get(1).getDescription())
+            .contains("longitude latitude");
     }
 
     @Test

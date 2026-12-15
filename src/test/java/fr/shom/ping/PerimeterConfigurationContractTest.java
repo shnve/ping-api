@@ -28,6 +28,8 @@ class PerimeterConfigurationContractTest {
             .contains("enabled: ${PING_INTERNAL_API_ENABLED:false}")
             .contains("statement_timeout=${DB_STATEMENT_TIMEOUT_MS:30000}")
             .contains("connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:10000}")
+            .contains("secom-max-wkt-length: ${SECOM_MAX_WKT_LENGTH:8192}")
+            .contains("secom-max-wkt-vertices: ${SECOM_MAX_WKT_VERTICES:500}")
             .doesNotContain("- /internal/**")
             .doesNotContain("show-sql: true")
             .doesNotContainPattern("(?i):\\s*(trace|debug)\\s*(\\r?\\n|$)");
@@ -38,7 +40,7 @@ class PerimeterConfigurationContractTest {
         final String env = read(".env.example");
         for (String key : new String[]{"SERVER_ADDRESS", "PING_INTERNAL_API_ENABLED", "DB_CONNECTION_TIMEOUT_MS",
             "DB_STATEMENT_TIMEOUT_MS", "GEOREGULATIONS_LINK_CONNECT_TIMEOUT_MS", "GEOREGULATIONS_LINK_READ_TIMEOUT_MS",
-            "GEOREGULATIONS_LINK_MAX_REDIRECTS", "PING_API_JPA_SHOW_SQL"}) {
+            "GEOREGULATIONS_LINK_MAX_REDIRECTS", "PING_API_JPA_SHOW_SQL", "SECOM_MAX_WKT_LENGTH", "SECOM_MAX_WKT_VERTICES"}) {
             assertThat(env).contains(key + "=");
         }
         assertLf(".env.example");
@@ -78,5 +80,23 @@ class PerimeterConfigurationContractTest {
         assertThat(read("db/keycloak-themes/pisac/login/template.ftl")).contains("pisacPasswordRuleSpecials");
         assertLf("db/keycloak-themes/pisac/login/template.ftl");
         assertLf("db/keycloak-themes/pisac/login/resources/css/pisac-login.css");
+    }
+
+    @Test
+    void secomSpatialMigrationIsAdditiveAndRegisteredLastInDbSchemes() throws IOException {
+        final String schemesMaster = read("src/main/resources/db/schemes/db.schemes.xml");
+        assertThat(schemesMaster)
+            .contains("<include file=\"classpath:db/data/db.data-shomar-rebrand.xml\" />")
+            .contains("<include file=\"classpath:db/schemes/db.schemes-shomar-secom-spatial-indexes.xml\" />");
+        assertThat(schemesMaster.indexOf("db.schemes-shomar-secom-spatial-indexes.xml"))
+            .isGreaterThan(schemesMaster.indexOf("db.data-shomar-rebrand.xml"));
+
+        final String spatialChangeset = read("src/main/resources/db/schemes/db.schemes-shomar-secom-spatial-indexes.xml");
+        assertThat(spatialChangeset)
+            .contains("id=\"DB.Schemes.SHOMAR.Secom.SpatialAndTemporalIndexes\"")
+            .contains("idx_wfpg_geom_4326_gist")
+            .contains("idx_wfpaa_geom_4326_gist")
+            .contains("USING GIST (ST_Transform(geom, 4326))");
+        assertLf("src/main/resources/db/schemes/db.schemes-shomar-secom-spatial-indexes.xml");
     }
 }

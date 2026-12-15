@@ -6,19 +6,27 @@ import fr.shom.ping.exception.NotFoundException;
 import fr.shom.ping.exception.S124Exception;
 import fr.shom.ping.exception.SecomException;
 import fr.shom.ping.exception.ServiceException;
+import fr.shom.ping.model.LocalizedText;
 import fr.shom.ping.model.Serie;
 import fr.shom.ping.model.Warning;
 import fr.shom.ping.model.dto.GetResponseObjectDto;
+import fr.shom.ping.model.dto.GetSummaryResponseObjectDto;
+import fr.shom.ping.model.dto.PingResponseObjectDto;
+import fr.shom.ping.model.dto.SummaryObjectDto;
 import fr.shom.ping.model.predicate.SecomGetResponseObjectSearchCriteria;
+import fr.shom.ping.model.predicate.SecomSummarySearchCriteria;
 import fr.shom.ping.properties.PingProperties;
+import fr.shom.ping.repository.SecomWarningSpatialRepository;
+import fr.shom.ping.repository.SecomWarningSpatialRepository.SecomFilteredWarningsPage;
 import fr.shom.ping.repository.SerieRepository;
 import fr.shom.ping.repository.WarningRepository;
 import fr.shom.ping.utils.DigitalSignatureUtils;
-import fr.shom.ping.utils.NavtexUtil;
 import fr.shom.ping.utils.S100Util;
-import fr.shom.ping.utils.S124FeatureCatalogue;
 import fr.shom.ping.utils.S124DownloadUtil;
+import fr.shom.ping.utils.S124FeatureCatalogue;
 import fr.shom.ping.utils.S124v2Util;
+import fr.shom.ping.utils.SecomGeometryValidator;
+import fr.shom.ping.utils.SecomTemporalFilterParser;
 import fr.shom.ping.utils.ZipUtil;
 import jakarta.xml.bind.DatatypeConverter;
 import java.io.File;
@@ -42,8 +50,11 @@ import java.security.UnrecoverableKeyException;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -51,6 +62,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -64,9 +76,11 @@ import org.grad.secom.core.models.DigitalSignatureValue;
 import org.grad.secom.core.models.ImplementedInterfaces;
 import org.grad.secom.core.models.PaginationObject;
 import org.grad.secom.core.models.SECOM_ExchangeMetadataObject;
+import org.grad.secom.core.models.SummaryObject;
 import org.grad.secom.core.models.enums.AckRequestEnum;
 import org.grad.secom.core.models.enums.ContainerTypeEnum;
 import org.grad.secom.core.models.enums.DigitalSignatureAlgorithmEnum;
+import org.grad.secom.core.models.enums.InfoStatusEnum;
 import org.grad.secom.core.models.enums.SECOM_DataProductType;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
@@ -74,7 +88,6 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 
 import static fr.shom.ping.model.enums.WarningStatus.PUBLISHED;
-import static fr.shom.ping.utils.NavtexUtil.zeroLeftPad;
 import static fr.shom.ping.utils.S124Util.INTERNATIONAL_LANGUAGE;
 import static java.util.Collections.singletonList;
 import static java.util.Optional.ofNullable;
@@ -106,6 +119,8 @@ public class SecomService {
     public static final String ZIP_BASE_64_EXT = ".ZIP.base64";
     public static final String PROTECTION_SCHEME = "SECOM";
     public static final DigitalSignatureAlgorithmEnum SECOM_DIGITAL_SIGNATURE_ALGORITHM = DigitalSignatureAlgorithmEnum.SHA2_384_WITH_ECDSA;
+    private static final int DEFAULT_SECOM_PAGE_SIZE_MAX = 40;
+    private static final Pattern UNLOCODE_PATTERN = Pattern.compile("^[A-Z]{5}$");
 
     private final PingProperties pingProperties;
 
@@ -121,6 +136,8 @@ public class SecomService {
 
     private final S124ExchangeSetLocator s124ExchangeSetLocator;
 
+    private final SecomWarningSpatialRepository secomWarningSpatialRepository;
+
     private static final URL PRODUCT_SCHEMA_URL;
     private static final String PRODUCT_SCHEMA_URI = "https://registry.iho.int/productspec/list.do";
     public static final String SERVICE_VERSION = "1.0.0";
@@ -132,6 +149,12 @@ public class SecomService {
         } catch (MalformedURLException | URISyntaxException e) {
             throw new SecomException("Failed to init PRODUCT_SCHEMA_URL", e);
         }
+    }
+
+    // PISAC (spec-004 V11-06): respuesta JSON PingResponseObject conforme a IEC 63173-2
+    public PingResponseObjectDto ping(String serviceInstanceId) throws NotFoundException {
+        checkInstanceServiceExists(serviceInstanceId);
+        return new PingResponseObjectDto();
     }
 
     public CapabilityResponseObject getCapability(String serviceInstanceId) throws NotFoundException {
@@ -164,7 +187,8 @@ public class SecomService {
         implementedInterfaces.setUploadLink(false);
         implementedInterfaces.setGet(true);
         implementedInterfaces.setGetByLink(false);
-        implementedInterfaces.setGetSummary(false);
+        // PISAC (spec-004 V11-07): habilitado descubrimiento ligero GET /v1/object/summary
+        implementedInterfaces.setGetSummary(true);
         implementedInterfaces.setSubscription(false);
         implementedInterfaces.setAccess(false);
         implementedInterfaces.setEncryptionKey(false);
@@ -527,22 +551,84 @@ public class SecomService {
         return S124ExchangeSetLocator.buildDatasetIdentifier(warning, ihoProducerFolderName, langIdentifier);
     }
 
+    // PISAC (spec-004 V11-07/V11-08): descubrimiento ligero SECOM v1 con filtrado espacial PostGIS (EPSG:4326) y temporal UTC
+    public GetSummaryResponseObjectDto getSummary(String serviceInstanceId, SecomSummarySearchCriteria searchCriteria)
+        throws NotFoundException, BadRequestException, ForbiddenException {
+        final SecomSummarySearchCriteria criteria = searchCriteria != null ? searchCriteria : new SecomSummarySearchCriteria();
+        final ValidatedSecomFilters filters = validateAndParseFilters(criteria, false, null);
+
+        checkInstanceServiceExists(serviceInstanceId);
+        final Serie serie = getSerieFromServiceInstanceId(serviceInstanceId);
+
+        final SecomFilteredWarningsPage filteredPage = queryFilteredWarnings(
+            serie,
+            null,
+            filters.normalizedWkt4326(),
+            filters.validFrom(),
+            filters.validTo(),
+            filters.secomPageRequest(),
+            filters.secomPageSizeRequest()
+        );
+
+        final String lang = getLang(serviceInstanceId);
+        final List<String> errorTexts = new ArrayList<>();
+        final List<SummaryObject> summaries = filteredPage.warnings().stream()
+            .map(warning -> buildSummaryObject(warning, lang, errorTexts))
+            .toList();
+
+        final PaginationObject paginationObject = new PaginationObject();
+        paginationObject.setMaxItemsPerPage(filters.maxPageSize());
+        paginationObject.setTotalItems(filteredPage.totalItems());
+
+        final GetSummaryResponseObjectDto response = new GetSummaryResponseObjectDto();
+        response.setSummaryObject(summaries);
+        response.setPagination(paginationObject);
+        response.setResponseText(errorTexts.isEmpty() ? null : String.join(";", errorTexts));
+        return response;
+    }
+
     public GetResponseObjectDto getResponseObject(String serviceInstanceId, SecomGetResponseObjectSearchCriteria searchCriteria)
         throws NotFoundException, BadRequestException, ForbiddenException {
+        final SecomGetResponseObjectSearchCriteria criteria =
+            searchCriteria != null ? searchCriteria : new SecomGetResponseObjectSearchCriteria();
+        final UUID dataReference = criteria.getDataReference();
+        final ValidatedSecomFilters filters = validateAndParseFilters(criteria, dataReference != null, dataReference);
+
         checkInstanceServiceExists(serviceInstanceId);
+        final Serie serie = getSerieFromServiceInstanceId(serviceInstanceId);
 
-        final int secomPageRequest = ofNullable(searchCriteria.getPage()).orElse(1);
-
-        // if page is 0 when data reference requested, return a data response object with no data
         final List<Warning> warnings = new ArrayList<>();
+        final int totalItems;
 
-        if (secomPageRequest >= 1) {
-            // if the pageSize parameter is not present, the server must return the maximum number of elements per page it supports
-            final int secomPageSizeRequest = ofNullable(searchCriteria.getPageSize())
-                .orElse(searchCriteria.getDataReference() != null ? 1 : pingProperties.getSecomPageSizeMax());
-
-            warnings.addAll(getWarnings(serviceInstanceId, searchCriteria.getDataReference(),
-                secomPageRequest - 1, secomPageSizeRequest));
+        if (dataReference != null) {
+            final Warning singleWarning = getWarning(serviceInstanceId, dataReference);
+            if (filters.hasSpatialOrTemporalFilter()) {
+                final SecomFilteredWarningsPage filteredSingle = queryFilteredWarnings(
+                    serie,
+                    dataReference,
+                    filters.normalizedWkt4326(),
+                    filters.validFrom(),
+                    filters.validTo(),
+                    filters.secomPageRequest(),
+                    1
+                );
+                warnings.addAll(filteredSingle.warnings());
+            } else if (filters.secomPageRequest() >= 1) {
+                warnings.add(singleWarning);
+            }
+            totalItems = -1;
+        } else {
+            final SecomFilteredWarningsPage filteredPage = queryFilteredWarnings(
+                serie,
+                null,
+                filters.normalizedWkt4326(),
+                filters.validFrom(),
+                filters.validTo(),
+                filters.secomPageRequest(),
+                filters.secomPageSizeRequest()
+            );
+            warnings.addAll(filteredPage.warnings());
+            totalItems = filteredPage.totalItems();
         }
 
         final List<DataResponseObject> allObjectsReturned = getDataObjects(warnings, serviceInstanceId);
@@ -560,11 +646,8 @@ public class SecomService {
         // Create a pagination object
         final PaginationObject paginationObject = new PaginationObject();
         // must always be set to maxPageSize
-        paginationObject.setMaxItemsPerPage(pingProperties.getSecomPageSizeMax());
-        // must always be set to the total number of warning in force in the instance service
-        final int totalItems = searchCriteria.getDataReference() != null ?
-            objectsReturned.size() : warningRepository.countByStatusAndSerie(PUBLISHED, getSerieFromServiceInstanceId(serviceInstanceId));
-        paginationObject.setTotalItems(totalItems);
+        paginationObject.setMaxItemsPerPage(filters.maxPageSize());
+        paginationObject.setTotalItems(dataReference != null ? objectsReturned.size() : totalItems);
 
         final GetResponseObjectDto responseObject = new GetResponseObjectDto();
         responseObject.setDataResponseObject(objectsReturned);
@@ -576,6 +659,218 @@ public class SecomService {
         );
 
         return responseObject;
+    }
+
+    public record ValidatedSecomFilters(
+        String normalizedWkt4326,
+        Instant validFrom,
+        Instant validTo,
+        int secomPageRequest,
+        int secomPageSizeRequest,
+        int maxPageSize
+    ) {
+        public boolean hasSpatialOrTemporalFilter() {
+            return normalizedWkt4326 != null || validFrom != null || validTo != null;
+        }
+    }
+
+    public static ValidatedSecomFilters validateSearchCriteria(
+        SecomSummarySearchCriteria criteria,
+        UUID dataReference,
+        PingProperties properties
+    ) throws BadRequestException {
+        final SecomSummarySearchCriteria safeCriteria = criteria != null ? criteria : new SecomSummarySearchCriteria();
+        return validateAndParseFilters(safeCriteria, dataReference != null, dataReference, properties);
+    }
+
+    private ValidatedSecomFilters validateAndParseFilters(
+        SecomSummarySearchCriteria criteria,
+        boolean hasDataReference,
+        UUID dataReference
+    ) throws BadRequestException {
+        return validateAndParseFilters(criteria, hasDataReference, dataReference, this.pingProperties);
+    }
+
+    private static ValidatedSecomFilters validateAndParseFilters(
+        SecomSummarySearchCriteria criteria,
+        boolean hasDataReference,
+        UUID dataReference,
+        PingProperties properties
+    ) throws BadRequestException {
+        if (criteria.getContainerType() != null
+            && criteria.getContainerType() != ContainerTypeEnum.S100_ExchangeSet.getValue()) {
+            throw new BadRequestException(
+                "Wrong required parameter value: containerType. Has: " + criteria.getContainerType()
+                    + " instead of " + ContainerTypeEnum.S100_ExchangeSet.getValue()
+                    + ". Only S100_ExchangeSet is supported."
+            );
+        }
+
+        if (criteria.getDataProductType() != null && criteria.getDataProductType() != SECOM_DataProductType.S124) {
+            throw new BadRequestException("Wrong required parameter value: dataProductType S124 only is supported.");
+        }
+
+        if (StringUtils.isNotEmpty(criteria.getProductVersion()) && !PRODUCT_VERSION.equals(criteria.getProductVersion())) {
+            throw new BadRequestException(
+                "Wrong required parameter value: productVersion. Only %s is supported.".formatted(PRODUCT_VERSION)
+            );
+        }
+
+        validateUnlocode(criteria.getUnlocode());
+
+        if (hasDataReference && dataReference != null && criteria.getPage() != null && criteria.getPage() != 1) {
+            throw new BadRequestException("Wrong required parameter value: page. Should be 1 when dataReference is present.");
+        }
+
+        final int maxPageSize = ofNullable(properties).map(PingProperties::getSecomPageSizeMax).orElse(DEFAULT_SECOM_PAGE_SIZE_MAX);
+        final int secomPageRequest = ofNullable(criteria.getPage()).orElse(1);
+        if (secomPageRequest < 0) {
+            throw new BadRequestException("Wrong required parameter value: page. Should be >= 0.");
+        }
+
+        if (criteria.getPageSize() != null && (criteria.getPageSize() < 1 || criteria.getPageSize() > maxPageSize)) {
+            throw new BadRequestException(
+                "Wrong required parameter value: pageSize. Should be in closed range: [1, " + maxPageSize + "]."
+            );
+        }
+        final int secomPageSizeRequest = ofNullable(criteria.getPageSize())
+            .orElse(hasDataReference ? 1 : maxPageSize);
+
+        final int maxWktLength = ofNullable(properties).map(PingProperties::getSecomMaxWktLength)
+            .orElse(SecomGeometryValidator.DEFAULT_MAX_WKT_LENGTH);
+        final int maxWktVertices = ofNullable(properties).map(PingProperties::getSecomMaxWktVertices)
+            .orElse(SecomGeometryValidator.DEFAULT_MAX_WKT_VERTICES);
+        final String normalizedWkt4326 =
+            SecomGeometryValidator.validateAndNormalizeWkt4326(criteria.getGeometry(), maxWktLength, maxWktVertices);
+
+        final Instant validFrom = SecomTemporalFilterParser.parseIso8601Utc("validFrom", criteria.getValidFrom());
+        final Instant validTo = SecomTemporalFilterParser.parseIso8601Utc("validTo", criteria.getValidTo());
+        SecomTemporalFilterParser.validateRange(validFrom, validTo);
+
+        return new ValidatedSecomFilters(
+            normalizedWkt4326,
+            validFrom,
+            validTo,
+            secomPageRequest,
+            secomPageSizeRequest,
+            maxPageSize
+        );
+    }
+
+    private static void validateUnlocode(String rawUnlocode) throws BadRequestException {
+        if (rawUnlocode == null || rawUnlocode.isEmpty()) {
+            return;
+        }
+        final String trimmed = rawUnlocode.trim();
+        if (trimmed.isEmpty() || !UNLOCODE_PATTERN.matcher(trimmed).matches()) {
+            throw new BadRequestException(
+                "Wrong parameter value: unlocode must match 5 uppercase ASCII letters [A-Z]{5}."
+            );
+        }
+        // PISAC (spec-004 D-3): PISAC no mapea códigos portuarios UN/LOCODE en S-124; rechazo explícito sin falsos positivos
+        throw new BadRequestException(
+            "Unsupported parameter: unlocode filtering is not supported for S-124 navigational warnings; use geometry (WKT EPSG:4326) instead."
+        );
+    }
+
+    private SecomFilteredWarningsPage queryFilteredWarnings(
+        Serie serie,
+        UUID dataReference,
+        String normalizedWkt4326,
+        Instant validFrom,
+        Instant validTo,
+        int secomPageRequest,
+        int secomPageSizeRequest
+    ) {
+        if (secomWarningSpatialRepository != null) {
+            return secomWarningSpatialRepository.findPublishedWarnings(
+                serie.getId(),
+                dataReference,
+                normalizedWkt4326,
+                validFrom,
+                validTo,
+                secomPageRequest,
+                secomPageSizeRequest
+            );
+        }
+        final List<Warning> fallbackWarnings = secomPageRequest >= 1
+            ? getPublishedWarningsInSerie(serie, secomPageRequest - 1, secomPageSizeRequest)
+            : List.of();
+        final int fallbackTotal = warningRepository.countByStatusAndSerie(PUBLISHED, serie);
+        return new SecomFilteredWarningsPage(fallbackWarnings, fallbackTotal);
+    }
+
+    private SummaryObject buildSummaryObject(Warning warning, String lang, List<String> errorTexts) {
+        final String ihoProducerFolderName = getIhoProducerFolderName(warning);
+        final String datasetIdentifier = buildDatasetIdentifier(
+            warning,
+            ihoProducerFolderName,
+            S124ExchangeSetLocator.langIdentifier(lang)
+        );
+        final Path basePath = getExchangeSetFullpath(warning, lang);
+        final Path zipPath = Path.of(basePath.toString() + ZIP_EXT);
+        final Path signHexPath = Path.of(basePath.toString() + SIGN_HEX_EXT);
+
+        final SummaryObjectDto summary = new SummaryObjectDto();
+        summary.setDataReference(warning.getId());
+        summary.setDataProtection(Boolean.FALSE);
+        summary.setDataCompression(resolveSecomCompressionFlag());
+        summary.setContainerType(ContainerTypeEnum.S100_ExchangeSet);
+        summary.setDataProductType(SECOM_DataProductType.S124);
+        summary.setInfo_identifier(datasetIdentifier);
+        summary.setInfo_name(S124v2Util.formatWarningFullNumberByLanguage(lang, warning));
+        summary.setInfo_description(resolveLocalizedTitle(warning, lang));
+        summary.setInfo_productVersion(PRODUCT_VERSION);
+
+        final Instant lastModified = resolveLastModifiedInstant(warning);
+        if (lastModified != null) {
+            summary.setInfo_lastModifiedDate(
+                LocalDateTime.ofInstant(lastModified.truncatedTo(ChronoUnit.SECONDS), ZoneOffset.UTC)
+            );
+        }
+
+        if (Files.isRegularFile(zipPath) && Files.isRegularFile(signHexPath)) {
+            try {
+                summary.setInfo_size(Files.size(zipPath));
+                summary.setInfo_status(InfoStatusEnum.PRESENT.getValue());
+            } catch (IOException e) {
+                summary.setInfo_status(InfoStatusEnum.ERROR.getValue());
+                errorTexts.add("ERROR for " + warning.formattedWarningFullNumber() + " with id " + warning.getId());
+                log.error("Failed to read S-124 ZIP size for warning {} ({})", warning.formattedWarningFullNumber(), warning.getId(), e);
+            }
+        } else {
+            summary.setInfo_status(InfoStatusEnum.ERROR.getValue());
+            errorTexts.add("ERROR for " + warning.formattedWarningFullNumber() + " with id " + warning.getId());
+            log.warn("S-124 exchange set files not found on disk for warning {} ({})", warning.formattedWarningFullNumber(), warning.getId());
+        }
+
+        return summary;
+    }
+
+    private static String resolveLocalizedTitle(Warning warning, String lang) {
+        if (warning.getTitles() == null || warning.getTitles().isEmpty()) {
+            return null;
+        }
+        return warning.getTitles().stream()
+            .filter(t -> StringUtils.equalsIgnoreCase(lang, t.getLanguage()) && StringUtils.isNotBlank(t.getText()))
+            .map(LocalizedText::getText)
+            .findFirst()
+            .or(() -> warning.getTitles().stream()
+                .filter(t -> StringUtils.equalsIgnoreCase(S124v2Util.DEFAULT_LANGUAGE, t.getLanguage()) && StringUtils.isNotBlank(t.getText()))
+                .map(LocalizedText::getText)
+                .findFirst())
+            .map(String::trim)
+            .orElse(null);
+    }
+
+    private static Instant resolveLastModifiedInstant(Warning warning) {
+        if (warning.getLastUpdate() != null) {
+            return warning.getLastUpdate();
+        }
+        if (warning.getPublicationTime() != null) {
+            return warning.getPublicationTime();
+        }
+        return warning.getCreationDate();
     }
 
     private static boolean hasExchangeSetLoadError(DataResponseObject obj) {

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<databaseChangeLog xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   logicalFilePath="db.schemes-shomar-secom-spatial-indexes.xml"
+                   xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.5.xsd">
+
+    <!--
+        PISAC (spec-004 V11-08): Migración 100 % aditiva para descubrimiento y filtrado espacial/temporal SECOM v1.
+        - Crea índices funcionales GiST sobre ST_Transform(geom, 4326) sin alterar el tipo Geometry(Geometry, 3857)
+          de las columnas utilizadas por OpenLayers / JacksonConfig / ddl-auto=validate.
+        - Añade índices B-tree sobre las llaves foráneas de warning_feature_part* y un índice parcial de avisos PUBLISHED.
+    -->
+    <changeSet id="DB.Schemes.SHOMAR.Secom.SpatialAndTemporalIndexes" author="SHN" dbms="postgresql">
+        <preConditions onFail="HALT">
+            <sqlCheck expectedResult="1">
+                SELECT COUNT(*) FROM pg_extension WHERE extname = 'postgis';
+            </sqlCheck>
+        </preConditions>
+        <sql stripComments="true">
+            CREATE INDEX IF NOT EXISTS idx_wfpg_geom_4326_gist
+                ON warning_feature_part_geometry
+                USING GIST (ST_Transform(geom, 4326));
+
+            CREATE INDEX IF NOT EXISTS idx_wfpaa_geom_4326_gist
+                ON warning_feature_part_affected_area
+                USING GIST (ST_Transform(geom, 4326));
+
+            CREATE INDEX IF NOT EXISTS idx_wfpg_feature_part_id
+                ON warning_feature_part_geometry (feature_part_id);
+
+            CREATE INDEX IF NOT EXISTS idx_wfpaa_feature_part_id
+                ON warning_feature_part_affected_area (feature_part_id);
+
+            CREATE INDEX IF NOT EXISTS idx_wfp_warning_id
+                ON warning_feature_part (warning_id);
+
+            CREATE INDEX IF NOT EXISTS idx_warning_published_serie_pubtime
+                ON warning (serie_id, publication_time DESC, id ASC)
+                WHERE status = 'PUBLISHED';
+
+            ANALYZE warning;
+            ANALYZE warning_feature_part;
+            ANALYZE warning_feature_part_geometry;
+            ANALYZE warning_feature_part_affected_area;
+        </sql>
+        <rollback>
+            <sql stripComments="true">
+                DROP INDEX IF EXISTS idx_warning_published_serie_pubtime;
+                DROP INDEX IF EXISTS idx_wfp_warning_id;
+                DROP INDEX IF EXISTS idx_wfpaa_feature_part_id;
+                DROP INDEX IF EXISTS idx_wfpg_feature_part_id;
+                DROP INDEX IF EXISTS idx_wfpaa_geom_4326_gist;
+                DROP INDEX IF EXISTS idx_wfpg_geom_4326_gist;
+            </sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

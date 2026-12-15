@@ -60,6 +60,9 @@ ping:
   static-logo-min-height: 5
   static-logo-max-height: 500
   secom-page-size-max: 40
+  # PISAC (spec-004 V11-08): limites defensivos anti-DoS sobre consultas WKT EPSG:4326 en SECOM v1
+  secom-max-wkt-length: ${SECOM_MAX_WKT_LENGTH:8192}
+  secom-max-wkt-vertices: ${SECOM_MAX_WKT_VERTICES:500}
   proxy:
     proxy-host: proxy-internet.localnet
     proxy-port: 3128

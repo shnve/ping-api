@@ -646,7 +646,7 @@ public final class S124v2Util {
         return warning.getNameOfSeries();
     }
 
-    static String formatWarningFullNumberByLanguage(String lang, Warning warning) {
+    public static String formatWarningFullNumberByLanguage(String lang, Warning warning) {
         String nameOfSeries = getNameOfSeriesByLanguage(lang, warning);
         String warningNumber = warning.getWarningNumber().toString();
         String warningYear = Year.of(warning.getYear()).format(DateTimeFormatter.ofPattern("uu"));

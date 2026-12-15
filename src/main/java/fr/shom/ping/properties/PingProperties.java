@@ -40,6 +40,12 @@ public class PingProperties {
     private Integer secomPageSizeMax;
 
     @Builder.Default
+    private Integer secomMaxWktLength = 8192;
+
+    @Builder.Default
+    private Integer secomMaxWktVertices = 500;
+
+    @Builder.Default
     private boolean bypassExternalAnalysisFingerprint = false;
 
     @Builder.Default

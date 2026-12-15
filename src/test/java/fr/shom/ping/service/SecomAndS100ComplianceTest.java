@@ -1,5 +1,7 @@
 package fr.shom.ping.service;
 
+import fr.shom.ping.exception.BadRequestException;
+import fr.shom.ping.exception.NotFoundException;
 import fr.shom.ping.model.Feature;
 import fr.shom.ping.model.FeaturePart;
 import fr.shom.ping.model.LocalizedText;
@@ -7,12 +9,17 @@ import fr.shom.ping.model.MaritimeService;
 import fr.shom.ping.model.Serie;
 import fr.shom.ping.model.Warning;
 import fr.shom.ping.model.dto.GetResponseObjectDto;
+import fr.shom.ping.model.dto.GetSummaryResponseObjectDto;
+import fr.shom.ping.model.dto.PingResponseObjectDto;
 import fr.shom.ping.model.enums.SerieType;
 import fr.shom.ping.model.enums.WarningHazardTypeDetails;
 import fr.shom.ping.model.enums.WarningHazardTypeGeneral;
 import fr.shom.ping.model.enums.WarningStatus;
 import fr.shom.ping.model.predicate.SecomGetResponseObjectSearchCriteria;
+import fr.shom.ping.model.predicate.SecomSummarySearchCriteria;
 import fr.shom.ping.properties.PingProperties;
+import fr.shom.ping.repository.SecomWarningSpatialRepository;
+import fr.shom.ping.repository.SecomWarningSpatialRepository.SecomFilteredWarningsPage;
 import fr.shom.ping.repository.SerieRepository;
 import fr.shom.ping.repository.WarningRepository;
 import fr.shom.ping.utils.S100Util;
@@ -42,10 +49,14 @@ import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import javax.xml.parsers.DocumentBuilderFactory;
+import org.grad.secom.core.models.CapabilityResponseObject;
 import org.grad.secom.core.models.DataResponseObject;
 import org.grad.secom.core.models.DigitalSignatureValue;
 import org.grad.secom.core.models.SECOM_ExchangeMetadataObject;
+import org.grad.secom.core.models.SummaryObject;
+import org.grad.secom.core.models.enums.ContainerTypeEnum;
 import org.grad.secom.core.models.enums.DigitalSignatureAlgorithmEnum;
+import org.grad.secom.core.models.enums.SECOM_DataProductType;
 import org.grad.secom.core.utils.PkiUtils;
 import org.grad.secom.core.utils.SecomPemUtils;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,15 +67,16 @@ import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.Polygon;
 import org.locationtech.jts.geom.PrecisionModel;
 import org.mockito.Mockito;
-import org.springframework.data.domain.PageImpl;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.when;
 
 class SecomAndS100ComplianceTest {
@@ -81,6 +93,7 @@ class SecomAndS100ComplianceTest {
     private SerieRepository serieRepository;
     private WarningService warningService;
     private WarningRepository warningRepository;
+    private SecomWarningSpatialRepository secomWarningSpatialRepository;
     private SecomService secomService;
 
     @BeforeEach
@@ -140,9 +153,11 @@ class SecomAndS100ComplianceTest {
         serieRepository = Mockito.mock(SerieRepository.class);
         warningService = Mockito.mock(WarningService.class);
         warningRepository = Mockito.mock(WarningRepository.class);
+        secomWarningSpatialRepository = Mockito.mock(SecomWarningSpatialRepository.class);
 
         secomService = new SecomService(
-            pingProperties, s124v2Util, s100Util, serieRepository, warningService, warningRepository, locator
+            pingProperties, s124v2Util, s100Util, serieRepository, warningService, warningRepository, locator,
+            secomWarningSpatialRepository
         );
     }
 
@@ -156,9 +171,9 @@ class SecomAndS100ComplianceTest {
         when(serieRepository.checkIfServiceInstanceIsAvailable("advertencia_costera_ve_en")).thenReturn(true);
         when(serieRepository.findOneByNameIgnoreCase(argThat(s -> "ADVERTENCIA COSTERA VE".equalsIgnoreCase(s))))
             .thenReturn(Optional.of(serie));
-        when(warningService.getPublishedWarnings(any(Serie.class), anyInt(), anyInt()))
-            .thenReturn(new PageImpl<>(List.of(warning)));
-        when(warningRepository.countByStatusAndSerie(WarningStatus.PUBLISHED, serie)).thenReturn(1);
+        when(secomWarningSpatialRepository.findPublishedWarnings(
+            eq(serie.getId()), isNull(), isNull(), isNull(), isNull(), eq(1), eq(10)
+        )).thenReturn(new SecomFilteredWarningsPage(List.of(warning), 1));
 
         GetResponseObjectDto response = secomService.getResponseObject(
             "advertencia_costera_ve_en",
@@ -329,6 +344,110 @@ class SecomAndS100ComplianceTest {
         assertThat(errorFilteredResponse.getDataResponseObject()).isEmpty();
         assertThat(errorFilteredResponse.getPagination().getTotalItems()).isZero();
         assertThat(errorFilteredResponse.getResponseText()).contains("ERROR");
+    }
+
+    @Test
+    void pingCapabilityAndSummaryComplyWithIec63173AndFilterContracts() throws Exception {
+        Warning warning = buildSampleCoastalWarning();
+        Serie serie = warning.getSerie();
+        secomService.generatePublishedExchangeSetFile(s124Folder.toString(), warning);
+
+        when(serieRepository.checkIfServiceInstanceIsAvailable("advertencia_costera_ve_en")).thenReturn(true);
+        when(serieRepository.checkIfServiceInstanceIsAvailable("advertencia_costera_ve_es")).thenReturn(true);
+        when(serieRepository.checkIfServiceInstanceIsAvailable("inexistente_es")).thenReturn(false);
+        when(serieRepository.findOneByNameIgnoreCase(argThat(s -> "ADVERTENCIA COSTERA VE".equalsIgnoreCase(s))))
+            .thenReturn(Optional.of(serie));
+
+        // 1) /v1/ping
+        PingResponseObjectDto pingOk = secomService.ping("advertencia_costera_ve_en");
+        assertThat(pingOk).isNotNull();
+        assertThatThrownBy(() -> secomService.ping("inexistente_es")).isInstanceOf(NotFoundException.class);
+
+        // 2) /v1/capability -> getSummary: true
+        CapabilityResponseObject capability = secomService.getCapability("advertencia_costera_ve_en");
+        assertThat(capability.getCapability()).hasSize(1);
+        assertThat(capability.getCapability().get(0).getImplementedInterfaces().getGet()).isTrue();
+        assertThat(capability.getCapability().get(0).getImplementedInterfaces().getGetSummary()).isTrue();
+
+        // 3) /v1/object/summary en EN y ES con filtro espacial WKT y temporal UTC
+        Path zipEn = s124Folder.resolve("VE00").resolve("2026").resolve("124VE00C000526E").resolve("124VE00C000526E.ZIP");
+        long expectedZipEnSize = Files.size(zipEn);
+
+        when(secomWarningSpatialRepository.findPublishedWarnings(
+            eq(serie.getId()), isNull(), any(String.class), any(Instant.class), any(Instant.class), eq(1), eq(10)
+        )).thenReturn(new SecomFilteredWarningsPage(List.of(warning), 1));
+
+        GetSummaryResponseObjectDto summaryEn = secomService.getSummary(
+            "advertencia_costera_ve_en",
+            SecomSummarySearchCriteria.builder()
+                .containerType(1)
+                .dataProductType(SECOM_DataProductType.S124)
+                .productVersion("2.0.0")
+                .geometry("POLYGON((-67.2 10.5, -66.7 10.5, -66.7 10.8, -67.2 10.8, -67.2 10.5))")
+                .validFrom("2026-12-01T00:00:00Z")
+                .validTo("2026-12-31T23:59:59Z")
+                .page(1)
+                .pageSize(10)
+                .build()
+        );
+
+        assertThat(summaryEn.getResponseText()).isNull();
+        assertThat(summaryEn.getPagination().getTotalItems()).isEqualTo(1);
+        assertThat(summaryEn.getPagination().getMaxItemsPerPage()).isEqualTo(40);
+        assertThat(summaryEn.getSummaryObject()).hasSize(1);
+
+        SummaryObject itemEn = summaryEn.getSummaryObject().get(0);
+        assertThat(itemEn.getDataReference()).isEqualTo(warning.getId());
+        assertThat(itemEn.getContainerType()).isEqualTo(ContainerTypeEnum.S100_ExchangeSet);
+        assertThat(itemEn.getDataProductType()).isEqualTo(SECOM_DataProductType.S124);
+        assertThat(itemEn.getInfo_identifier()).isEqualTo("124VE00C000526E");
+        assertThat(itemEn.getInfo_name()).isEqualTo("COASTAL WARNING VE 5/26");
+        assertThat(itemEn.getInfo_status()).isEqualTo("present");
+        assertThat(itemEn.getInfo_productVersion()).isEqualTo("2.0.0");
+        assertThat(itemEn.getInfo_size()).isEqualTo(expectedZipEnSize);
+        assertThat(itemEn.getInfo_lastModifiedDate()).isNotNull();
+
+        GetSummaryResponseObjectDto summaryEs = secomService.getSummary(
+            "advertencia_costera_ve_es",
+            SecomSummarySearchCriteria.builder()
+                .geometry("POLYGON((-67.2 10.5, -66.7 10.5, -66.7 10.8, -67.2 10.8, -67.2 10.5))")
+                .validFrom("20261201T000000Z")
+                .validTo("20261231T235959Z")
+                .page(1)
+                .pageSize(10)
+                .build()
+        );
+        assertThat(summaryEs.getSummaryObject().get(0).getInfo_identifier()).isEqualTo("124VE00C000526S");
+        assertThat(summaryEs.getSummaryObject().get(0).getInfo_name()).isEqualTo("ADVERTENCIA COSTERA VE 5/26");
+
+        // 4) dataReference + filtro espacial fuera del area devuelve 200 equivalente (lista vacia, totalItems = 0)
+        when(warningService.getWarningById(warning.getId())).thenReturn(warning);
+        when(secomWarningSpatialRepository.findPublishedWarnings(
+            eq(serie.getId()), eq(warning.getId()), any(String.class), isNull(), isNull(), eq(1), eq(1)
+        )).thenReturn(new SecomFilteredWarningsPage(List.of(), 0));
+
+        GetResponseObjectDto filteredOut = secomService.getResponseObject(
+            "advertencia_costera_ve_en",
+            SecomGetResponseObjectSearchCriteria.builder()
+                .dataReference(warning.getId())
+                .geometry("POLYGON((-30 30, -29 30, -29 31, -30 31, -30 30))")
+                .page(1)
+                .pageSize(1)
+                .build()
+        );
+        assertThat(filteredOut.getDataResponseObject()).isEmpty();
+        assertThat(filteredOut.getPagination().getTotalItems()).isZero();
+
+        // 5) unlocode no vacio y WKT corrupto lanzan BadRequestException
+        assertThatThrownBy(() -> secomService.getSummary(
+            "advertencia_costera_ve_en",
+            SecomSummarySearchCriteria.builder().unlocode("VELAG").build()
+        )).isInstanceOf(BadRequestException.class);
+
+        assertThatThrownBy(() -> secomService.getSummary(
+            "advertencia_costera_ve_en",
+            SecomSummarySearchCriteria.builder().geometry("POLYGON((INVALID))").build()
+        )).isInstanceOf(BadRequestException.class);
     }
 
     private X509Certificate loadCertificateFromTestKeystore(String alias) throws Exception {
