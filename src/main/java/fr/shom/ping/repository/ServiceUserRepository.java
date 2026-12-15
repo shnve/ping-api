@@ -31,4 +31,8 @@ public interface ServiceUserRepository extends JpaRepository<ServiceUser, UUID> 
 
     @Query("SELECT DISTINCT u FROM ServiceUser u INNER JOIN u.roles r WHERE r.serviceId IN :serviceIds")
     Page<ServiceUser> findAllWithRoleOnServices(List<UUID> serviceIds, Pageable pageable);
+
+    // PISAC (v1.0.5): usuarios institucionales elegibles pendientes de recibir el manual PDF tras verificar correo
+    @Query("SELECT u FROM ServiceUser u LEFT JOIN FETCH u.service WHERE u.manualDeliveryPending = true AND u.manualSentAt IS NULL")
+    List<ServiceUser> findAllPendingManualDelivery();
 }
