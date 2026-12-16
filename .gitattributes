@@ -8,5 +8,6 @@ db/keycloak-password-blacklist.txt text eol=lf
 db/keycloak-themes/**/*.properties text eol=lf
 db/keycloak-themes/**/*.ftl text eol=lf
 db/keycloak-themes/**/*.css text eol=lf
+src/main/resources/db/schemes/db.schemes-shn-*.xml text eol=lf
 src/main/resources/db/schemes/db.schemes-shomar-*.xml text eol=lf
 src/main/resources/db/schemes/db.schemes.xml text eol=lf

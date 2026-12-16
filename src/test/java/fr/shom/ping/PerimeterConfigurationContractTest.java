@@ -40,7 +40,10 @@ class PerimeterConfigurationContractTest {
         final String env = read(".env.example");
         for (String key : new String[]{"SERVER_ADDRESS", "PING_INTERNAL_API_ENABLED", "DB_CONNECTION_TIMEOUT_MS",
             "DB_STATEMENT_TIMEOUT_MS", "GEOREGULATIONS_LINK_CONNECT_TIMEOUT_MS", "GEOREGULATIONS_LINK_READ_TIMEOUT_MS",
-            "GEOREGULATIONS_LINK_MAX_REDIRECTS", "PING_API_JPA_SHOW_SQL", "SECOM_MAX_WKT_LENGTH", "SECOM_MAX_WKT_VERTICES"}) {
+            "GEOREGULATIONS_LINK_MAX_REDIRECTS", "PING_API_JPA_SHOW_SQL", "SECOM_MAX_WKT_LENGTH", "SECOM_MAX_WKT_VERTICES",
+            "KEYSTORE_S100_CA_ALIAS", "KEYSTORE_S100_SIGNING_ALIAS", "KEYSTORE_S100_SIGNING_ALGORITHM",
+            "KEYSTORE_SECOM_CA_ALIAS", "KEYSTORE_SECOM_SIGNING_ALIAS", "KEYSTORE_SECOM_DIGITAL_SIGNATURE_ALGORITHM",
+            "KEYSTORE_SECOM_COMPRESSION_FLAG"}) {
             assertThat(env).contains(key + "=");
         }
         assertLf(".env.example");
@@ -98,5 +101,32 @@ class PerimeterConfigurationContractTest {
             .contains("idx_wfpaa_geom_4326_gist")
             .contains("USING GIST (ST_Transform(geom, 4326))");
         assertLf("src/main/resources/db/schemes/db.schemes-shomar-secom-spatial-indexes.xml");
+    }
+
+    @Test
+    void s100SignatureAuditMigrationIsAdditiveLfAndRegisteredLastInDbSchemes() throws IOException {
+        final String gitattributes = read(".gitattributes");
+        assertThat(gitattributes)
+            .contains("src/main/resources/db/schemes/db.schemes-shn-*.xml text eol=lf")
+            .contains("src/main/resources/db/schemes/db.schemes-shomar-*.xml text eol=lf")
+            .contains("src/main/resources/db/schemes/db.schemes.xml text eol=lf");
+        assertLf(".gitattributes");
+
+        final String schemesMaster = read("src/main/resources/db/schemes/db.schemes.xml");
+        assertLf("src/main/resources/db/schemes/db.schemes.xml");
+        assertThat(schemesMaster)
+            .contains("<include file=\"classpath:db/schemes/db.schemes-shomar-signature-audit.xml\" />");
+        assertThat(schemesMaster.indexOf("db.schemes-shomar-signature-audit.xml"))
+            .isGreaterThan(schemesMaster.indexOf("db.schemes-shomar-user-manual-onboarding.xml"));
+
+        final String auditChangeset = read("src/main/resources/db/schemes/db.schemes-shomar-signature-audit.xml");
+        assertThat(auditChangeset)
+            .contains("id=\"DB.Schemes.SHOMAR.Secom.S100SignatureAuditLog\"")
+            .contains("tableName=\"s100_signature_audit_log\"")
+            .contains("name=\"batch_id\"")
+            .contains("idx_s100_sig_audit_signed_at")
+            .contains("idx_s100_sig_audit_warning_id")
+            .contains("idx_s100_sig_audit_batch_id");
+        assertLf("src/main/resources/db/schemes/db.schemes-shomar-signature-audit.xml");
     }
 }
