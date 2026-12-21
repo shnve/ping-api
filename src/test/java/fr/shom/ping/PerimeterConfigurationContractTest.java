@@ -393,4 +393,43 @@ class PerimeterConfigurationContractTest {
             .contains("db/docker-compose.prod.yml text eol=lf")
             .contains("db/docker-compose.keycloak-prod.yml text eol=lf");
     }
+
+    @Test
+    void ciWorkflowAndCycloneDxPluginArePinnedAndLeastPrivilege() throws IOException {
+        final String workflowPath = ".github/workflows/ci.yml";
+        assertLf(workflowPath);
+        final String ci = read(workflowPath);
+        assertThat(ci)
+            .contains("permissions:\n  contents: read")
+            .contains("- main")
+            .contains("- 'release/**'")
+            .contains("workflow_dispatch:")
+            .contains("fetch-depth: 0")
+            .contains("persist-credentials: false")
+            .contains("sha256sum -c -")
+            .contains("gitleaks git . --verbose --redact --exit-code 1")
+            .contains("mvn -B test -Duser.timezone=UTC")
+            .contains("mvn -B package -Psbom -DskipTests -Duser.timezone=UTC")
+            .contains("target/bom.json")
+            .contains("ping-api-sbom-cyclonedx")
+            .doesNotContain("192.168.");
+        // Todas las acciones externas uses: deben estar fijadas por commit SHA completo de 40 caracteres hex
+        final Matcher usesMatcher = Pattern.compile("(?m)^\\s*-?\\s*uses:\\s*([^#\\s]+)").matcher(ci);
+        int usesCount = 0;
+        while (usesMatcher.find()) {
+            usesCount++;
+            assertThat(usesMatcher.group(1)).matches("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$");
+        }
+        assertThat(usesCount).isGreaterThanOrEqualTo(4);
+
+        final String pom = read("pom.xml");
+        assertVersionAtLeast(pom, "cyclonedx-maven-plugin.version", "2.9.1");
+        final String effectivePom = pom.replaceAll("(?s)<!--.*?-->", "");
+        assertThat(effectivePom)
+            .contains("<artifactId>cyclonedx-maven-plugin</artifactId>")
+            .contains("<goal>makeAggregateBom</goal>")
+            .contains("<outputFormat>json</outputFormat>")
+            .contains("<includeTestScope>false</includeTestScope>")
+            .contains("<includeProvidedScope>false</includeProvidedScope>");
+    }
 }
