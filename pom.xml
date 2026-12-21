@@ -18,6 +18,8 @@
         <java.version>21</java.version>
         <keycloak.version>26.0.4</keycloak.version>
         <jacoco.plugin.version>0.8.12</jacoco.plugin.version>
+        <!-- PISAC (spec-007 V11-19): generador SBOM CycloneDX 1.6 JSON para artefactos de release/CI -->
+        <cyclonedx-maven-plugin.version>2.9.1</cyclonedx-maven-plugin.version>
         <asm.version>8.0.1</asm.version>
         <urnlib.version>2.0.1</urnlib.version>
         <hibernate-types.version>2.21.1</hibernate-types.version>
@@ -592,8 +594,50 @@
                     </annotationProcessorPaths>
                 </configuration>
             </plugin>
+            <!-- PISAC (spec-007 V11-19): configuracion reproducible de SBOM CycloneDX 1.6 en target/bom.json (excluye scope test y provided).
+                 La ejecucion en fase package se activa con -Psbom (o mvn cyclonedx:makeAggregateBom) para no exigir red en despliegues offline (182/183). -->
+            <plugin>
+                <groupId>org.cyclonedx</groupId>
+                <artifactId>cyclonedx-maven-plugin</artifactId>
+                <version>${cyclonedx-maven-plugin.version}</version>
+                <configuration>
+                    <projectType>application</projectType>
+                    <schemaVersion>1.6</schemaVersion>
+                    <outputFormat>json</outputFormat>
+                    <outputName>bom</outputName>
+                    <includeBomSerialNumber>true</includeBomSerialNumber>
+                    <includeCompileScope>true</includeCompileScope>
+                    <includeProvidedScope>false</includeProvidedScope>
+                    <includeRuntimeScope>true</includeRuntimeScope>
+                    <includeSystemScope>false</includeSystemScope>
+                    <includeTestScope>false</includeTestScope>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>sbom</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.cyclonedx</groupId>
+                        <artifactId>cyclonedx-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>make-bom</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>makeAggregateBom</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 
     <repositories>
         <repository>

@@ -1,0 +1,2 @@
+# PISAC (spec-007 V11-19): falso positivo de Gitleaks (generic-api-key) sobre URL JDBC interna jdbc:postgresql://keycloak_db:... sin credenciales
+a1d3e89c9b12d156f70b464f15c9cfc969e03a90:db/docker-compose.keycloak-prod.yml:generic-api-key:61
