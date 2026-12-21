@@ -304,4 +304,68 @@ class S124GenerationAndSanitizerTest {
             .contains("shnayunav@shn.gob.ve")
             .doesNotContain("shnser@shn.gob.ve");
     }
+
+    @Test
+    void mapWarningToS124DataSetHandlesMissingLocalizedTextForRequestedAndDefaultLanguageWithoutNpe() throws Exception {
+        S124v2Util util = newS124v2Util();
+        XmlMapper xmlMapper = new XmlMapper();
+        xmlMapper.registerModule(new JavaTimeModule()).configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
+
+        Warning warning = buildSampleWarningWithPolygon("Texto temporal", "Temporary text");
+        FeaturePart part = warning.getFeatureParts().first();
+        part.setInformation(new LinkedHashSet<>());
+
+        S124v2DataSetDto dtoEs = util.mapWarningToS124DataSet("es", warning);
+        String xmlEs = xmlMapper.writeValueAsString(dtoEs);
+        assertThat(xmlEs)
+            .contains("<S124:navwarnTypeDetails")
+            .doesNotContain("<S124:information>")
+            .doesNotContain("<S124:text>");
+
+        S124v2DataSetDto dtoEn = util.mapWarningToS124DataSet("en", warning);
+        String xmlEn = xmlMapper.writeValueAsString(dtoEn);
+        assertThat(xmlEn)
+            .contains("<S124:navwarnTypeDetails")
+            .doesNotContain("<S124:information>")
+            .doesNotContain("<S124:text>");
+    }
+
+    @Test
+    void mapWarningToS124DataSetHandlesNullAndBlankTextInMandatoryAndOptionalLanguagesWithoutNpe() throws Exception {
+        S124v2Util util = newS124v2Util();
+        XmlMapper xmlMapper = new XmlMapper();
+        xmlMapper.registerModule(new JavaTimeModule()).configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
+
+        Warning warning = buildSampleWarningWithPolygon("Texto temporal", "Temporary text");
+        warning.getSerie().setMandatoryLanguages(Set.of("es"));
+        warning.getSerie().setOptionalLanguages(Set.of("en", "fr"));
+
+        FeaturePart part = warning.getFeatureParts().first();
+        Set<LocalizedText> nullAndBlankTexts = new LinkedHashSet<>();
+        nullAndBlankTexts.add(LocalizedText.builder().language("es").text(null).build());
+        nullAndBlankTexts.add(LocalizedText.builder().language("en").text(null).build());
+        nullAndBlankTexts.add(LocalizedText.builder().language("fr").text("   ").build());
+        part.setInformation(nullAndBlankTexts);
+
+        S124v2DataSetDto dtoWithNulls = util.mapWarningToS124DataSet("es", warning);
+        String xmlWithNulls = xmlMapper.writeValueAsString(dtoWithNulls);
+        assertThat(xmlWithNulls)
+            .doesNotContain("<S124:information>")
+            .doesNotContain("<S124:text>");
+
+        // Con texto válido en idioma opcional y solo coordenadas en otro, conserva el texto válido saneado y descarta el vacío
+        Set<LocalizedText> mixedTexts = new LinkedHashSet<>();
+        mixedTexts.add(LocalizedText.builder().language("es").text(null).build());
+        mixedTexts.add(LocalizedText.builder().language("en").text("Buoy adrift in position 10-29.40N 068-00.52W.").build());
+        mixedTexts.add(LocalizedText.builder().language("fr").text("10-29.40N 068-00.52W").build());
+        part.setInformation(mixedTexts);
+
+        S124v2DataSetDto dtoMixed = util.mapWarningToS124DataSet("es", warning);
+        String xmlMixed = xmlMapper.writeValueAsString(dtoMixed);
+        assertThat(xmlMixed)
+            .contains("<S124:language>eng</S124:language>")
+            .contains("<S124:text>Buoy adrift.</S124:text>")
+            .doesNotContain("<S124:language>spa</S124:language>")
+            .doesNotContain("<S124:language>fra</S124:language>");
+    }
 }

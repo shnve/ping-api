@@ -8,7 +8,6 @@ import fr.shom.ping.model.dto.GeneralAreaDto;
 import fr.shom.ping.model.dto.WarningLocalityNamesDto;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
-import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,9 +24,6 @@ import static fr.shom.ping.utils.SchemaUtil.FEATURE_PART_TABLE;
 import static java.util.Collections.singletonList;
 import static java.util.Comparator.comparing;
 import static java.util.Locale.ENGLISH;
-
-
-import static java.util.stream.Collectors.toList;
 import static org.springframework.util.StringUtils.hasText;
 
 public final class WarningUtil {
@@ -94,28 +90,49 @@ public final class WarningUtil {
     }
 
     public static boolean checkIfAtLeastInformationOrDetailsIsFilledForEachPart(Warning warning) {
+        if (warning == null || warning.getFeatureParts() == null) {
+            return false;
+        }
         return warning.getFeatureParts().stream()
-            .allMatch(featurePart -> featurePart.getInformation().stream().allMatch(localizedText -> !localizedText.getText().isEmpty())
-                || !featurePart.getWarningHazardTypeDetails().isEmpty());
+            .allMatch(featurePart -> hasAnyNonBlankInformation(featurePart)
+                || (featurePart.getWarningHazardTypeDetails() != null && !featurePart.getWarningHazardTypeDetails().isEmpty()));
     }
 
     public static boolean checkIfAtLeastOneMandatoryLanguageIsMissing(Warning warning) {
-        return !warning.getSerie().getMandatoryLanguages().stream()
-            .allMatch(language -> {
-                List<FeaturePart> featurePartWithEmptyDetails = warning.getFeatureParts().stream()
-                    .filter(featurePart -> featurePart.getWarningHazardTypeDetails().isEmpty())
-                    .collect(toList());
+        return checkIfAtLeastOneMandatoryLanguageIsMissing(warning, warning != null ? warning.getSerie() : null);
+    }
 
-                if (featurePartWithEmptyDetails.isEmpty()) {
-                    return true;
-                }
+    // PISAC: toda parte debe contener texto no vacío (isNotBlank) en cada idioma obligatorio configurado en la serie,
+    // sin que la presencia de warningHazardTypeDetails omita esta validación.
+    public static boolean checkIfAtLeastOneMandatoryLanguageIsMissing(Warning warning, Serie serie) {
+        Serie effectiveSerie = serie != null ? serie : (warning != null ? warning.getSerie() : null);
+        Set<String> mandatoryLanguages = effectiveSerie != null ? effectiveSerie.getMandatoryLanguages() : null;
+        if (mandatoryLanguages == null || mandatoryLanguages.isEmpty()) {
+            return false;
+        }
+        if (warning == null || warning.getFeatureParts() == null || warning.getFeatureParts().isEmpty()) {
+            return true;
+        }
+        return !mandatoryLanguages.stream()
+            .filter(StringUtils::isNotBlank)
+            .allMatch(language -> warning.getFeatureParts().stream()
+                .allMatch(featurePart -> hasNonBlankInformationForLanguage(featurePart, language)));
+    }
 
-                return featurePartWithEmptyDetails.stream()
-                    .map(FeaturePart::getInformation)
-                    .flatMap(Collection::stream)
-                    .map(LocalizedText::getLanguage)
-                    .anyMatch(informationLanguage -> informationLanguage.contains(language));
-            });
+    private static boolean hasAnyNonBlankInformation(FeaturePart featurePart) {
+        return featurePart != null
+            && featurePart.getInformation() != null
+            && featurePart.getInformation().stream()
+                .anyMatch(localizedText -> localizedText != null && StringUtils.isNotBlank(localizedText.getText()));
+    }
+
+    private static boolean hasNonBlankInformationForLanguage(FeaturePart featurePart, String language) {
+        return featurePart != null
+            && featurePart.getInformation() != null
+            && featurePart.getInformation().stream()
+                .anyMatch(localizedText -> localizedText != null
+                    && language.equals(localizedText.getLanguage())
+                    && StringUtils.isNotBlank(localizedText.getText()));
     }
 
     public static String generateUsualNumber(final Warning warning, final boolean internationalLanguage) {

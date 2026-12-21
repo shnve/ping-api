@@ -1111,12 +1111,9 @@ public class WarningAdminService {
             throw new BadRequestException(FEATURE_PART_EXCEPTION);
         }
 
-        if (isNotEmpty(warning.getFeatureParts())) {
-            boolean atLeastOneMandatoryLanguageIsMissing = checkIfAtLeastOneMandatoryLanguageIsMissing(warning);
-
-            if (atLeastOneMandatoryLanguageIsMissing) {
-                throw new BadRequestException("At least one mandatory language is missing");
-            }
+        // PISAC: rechazar con HTTP 400 si falta texto real (null, vacío o solo espacios) en algún idioma obligatorio de la serie
+        if (checkIfAtLeastOneMandatoryLanguageIsMissing(warning, serie)) {
+            throw new BadRequestException("At least one mandatory language is missing");
         }
 
         if (isEmpty(warning.getGeneralAreas())) {

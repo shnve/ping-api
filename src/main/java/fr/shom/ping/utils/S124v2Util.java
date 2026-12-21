@@ -78,6 +78,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -199,11 +200,11 @@ public final class S124v2Util {
         Map<String, String> informationByLangMap = new HashMap<>();
 
         Optional<LocalizedText> informationByRequestedLanguage = part.getInformation().stream()
-            .filter(localizedText -> localizedText.getLanguage().equals(lang))
+            .filter(localizedText -> localizedText != null && Objects.equals(localizedText.getLanguage(), lang))
             .findFirst();
         Optional<LocalizedText> informationByDefaultLanguage =
             part.getInformation().stream()
-                .filter(localizedText -> localizedText.getLanguage().equals(DEFAULT_LANGUAGE))
+                .filter(localizedText -> localizedText != null && Objects.equals(localizedText.getLanguage(), DEFAULT_LANGUAGE))
                 .findFirst();
 
         String information = null;
@@ -213,18 +214,23 @@ public final class S124v2Util {
             information = informationByDefaultLanguage.get().getText();
         }
 
-        informationByLangMap.put(lang, information);
+        if (StringUtils.isNotBlank(information)) {
+            informationByLangMap.put(lang, information);
+        }
 
-        Set<String> optionalLanguages = warning.getSerie().getOptionalLanguages();
-
-        part.getInformation().stream()
-            .filter(localizedText -> !localizedText.getLanguage().equals(lang))
-            .filter(localizedText -> optionalLanguages.contains(localizedText.getLanguage()))
-            .forEach(localizedText -> {
-                if (!localizedText.getText().isEmpty()) {
-                    informationByLangMap.put(localizedText.getLanguage(), localizedText.getText());
-                }
-            });
+        Set<String> optionalLanguages = warning.getSerie() != null ? warning.getSerie().getOptionalLanguages() : null;
+        if (optionalLanguages != null) {
+            part.getInformation().stream()
+                .filter(localizedText -> localizedText != null
+                    && localizedText.getLanguage() != null
+                    && !localizedText.getLanguage().equals(lang))
+                .filter(localizedText -> optionalLanguages.contains(localizedText.getLanguage()))
+                .forEach(localizedText -> {
+                    if (StringUtils.isNotBlank(localizedText.getText())) {
+                        informationByLangMap.put(localizedText.getLanguage(), localizedText.getText());
+                    }
+                });
+        }
 
         String partId = formatNWPartId(preambleId, part.getPosition());
         buildFeaturePart(warning, part, informationByLangMap, partId, memberDto, lang);
@@ -278,8 +284,9 @@ public final class S124v2Util {
 
     private List<S124v2WarningInformation.S124Information> buildInformations(Map<String, String> informationByLangMap) {
         return informationByLangMap.entrySet().stream()
+            .filter(entry -> entry.getKey() != null && StringUtils.isNotBlank(entry.getValue()))
             // PISAC: en S-124 (ES y EN) las coordenadas no van en <S124:text> porque ya viajan en <S124:geometry>
-            .map(entry -> Map.entry(entry.getKey(), S124TextSanitizer.stripCoordinates(entry.getValue())))
+            .map(entry -> Map.entry(entry.getKey(), Objects.toString(S124TextSanitizer.stripCoordinates(entry.getValue()), "")))
             .filter(entry -> StringUtils.isNotBlank(entry.getValue()))
             .map(entry -> S124v2WarningInformation.S124Information.builder()
                 .language(getLanguageCode(entry.getKey()))
