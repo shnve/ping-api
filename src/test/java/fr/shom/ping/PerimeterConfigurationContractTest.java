@@ -9,10 +9,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import fr.shom.ping.model.QWarning;
 import fr.shom.ping.properties.CartographyProperties;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 // PISAC (spec-002 CA-01..CA-06): contrato estatico de perimetro, configuracion, systemd, Keycloak y tema ES/EN
 class PerimeterConfigurationContractTest {
@@ -298,6 +300,20 @@ class PerimeterConfigurationContractTest {
         assertVersionAtLeast(pom, "commons-lang3.version", "3.18.0");
         assertVersionAtLeast(pom, "commons-validator.version", "1.10.0");
         assertVersionAtLeast(pom, "resilience4j.version", "2.3.0");
+        // PISAC (spec-006 Etapa 3D): pisos adicionales para cerrar hallazgos CRITICAL/HIGH de Trivy rootfs en BOOT-INF/lib/
+        assertVersionAtLeast(pom, "tomcat.version", "10.1.59");
+        assertVersionAtLeast(pom, "jackson-bom.version", "2.18.11");
+        assertVersionAtLeast(pom, "postgresql.version", "42.7.12");
+        assertVersionAtLeast(pom, "snappy-java.version", "1.1.10.9");
+        assertVersionAtLeast(pom, "bouncycastle-jdk18on.version", "1.85");
+        assertVersionAtLeast(pom, "owasp-html-sanitizer.version", "20260101.1");
+        assertVersionAtLeast(pom, "jsoup.version", "1.23.2");
+        assertVersionAtLeast(pom, "junrar.version", "7.6.1");
+        assertVersionAtLeast(pom, "lz4-java.version", "1.8.1");
+        assertVersionAtLeast(pom, "mchange-commons-java.version", "0.6.0");
+        final String guavaVersion = xmlProperty(pom, "guava.version");
+        assertThat(guavaVersion).as("Guava debe mantenerse en variante -jre").endsWith("-jre").doesNotContain("-android");
+        assertVersionAtLeast(pom, "guava.version", "33.7.2");
         assertThat(effectivePom)
             .doesNotContain("tika-parsers-standard-package")
             .doesNotContain("tika-parser-pdf-module")
@@ -306,8 +322,62 @@ class PerimeterConfigurationContractTest {
             .contains("<artifactId>tika-parser-zip-commons</artifactId>")
             .contains("<artifactId>tika-parser-microsoft-module</artifactId>")
             .contains("<artifactId>tika-parser-pkg-module</artifactId>")
+            .contains("<artifactId>snappy-java</artifactId>")
+            .contains("<artifactId>lz4-java</artifactId>")
+            .contains("<artifactId>mchange-commons-java</artifactId>")
             .doesNotContain("<json-smart.version>")
-            .doesNotContain("<commons.lang3.version>");
+            .doesNotContain("<commons.lang3.version>")
+            .doesNotContain("<jackson-dataformat-xml.version>")
+            .doesNotContain("<jackson-module-jakarta-xmlbind-annotations.version>");
+    }
+
+    @Test
+    void pomAlignsBouncyCastleJdk18onAndExcludesQuerydslAptFromRuntime() throws IOException {
+        final String effectivePom = read("pom.xml").replaceAll("(?s)<!--.*?-->", "");
+        final Matcher depMgmtMatcher = Pattern.compile("<dependencyManagement>(.*?)</dependencyManagement>", Pattern.DOTALL).matcher(effectivePom);
+        assertThat(depMgmtMatcher.find()).as("pom.xml declara <dependencyManagement>").isTrue();
+        final String depMgmt = depMgmtMatcher.group(1);
+
+        // Los 4 modulos Bouncy Castle jdk18on usados por Tika 3.2.3 comparten la misma propiedad de version (sin tocar bc*-jdk15on de test)
+        for (String bcModule : new String[]{"bcprov-jdk18on", "bcpkix-jdk18on", "bcutil-jdk18on", "bcjmail-jdk18on"}) {
+            assertThat(depMgmt).as("dependencyManagement alinea %s", bcModule)
+                .containsPattern("<artifactId>" + Pattern.quote(bcModule) + "</artifactId>\\s*<version>\\$\\{bouncycastle-jdk18on\\.version\\}</version>");
+        }
+        assertThat(effectivePom).doesNotContain("bcprov-jdk15on").doesNotContain("bcpkix-jdk15on");
+
+        // querydsl-apt vive solo en annotationProcessorPaths y ademas se excluye explicitamente en spring-boot-maven-plugin
+        final String withoutDepMgmt = effectivePom.replaceFirst("(?s)<dependencyManagement>.*?</dependencyManagement>", "");
+        final Matcher depsMatcher = Pattern.compile("<dependencies>(.*?)</dependencies>", Pattern.DOTALL).matcher(withoutDepMgmt);
+        assertThat(depsMatcher.find()).isTrue();
+        assertThat(depsMatcher.group(1))
+            .contains("<artifactId>querydsl-jpa</artifactId>")
+            .doesNotContain("<artifactId>querydsl-apt</artifactId>")
+            .doesNotContain("<artifactId>querydsl-codegen</artifactId>");
+        assertThat(effectivePom)
+            .containsPattern("(?s)<annotationProcessorPaths>.*?<artifactId>querydsl-apt</artifactId>.*?</annotationProcessorPaths>")
+            .containsPattern("(?s)<artifactId>spring-boot-maven-plugin</artifactId>.*?<excludes>.*?<artifactId>querydsl-apt</artifactId>.*?<artifactId>querydsl-codegen</artifactId>.*?</excludes>");
+
+        // Las clases Q* siguen generadas y compiladas, mientras querydsl-apt y querydsl-codegen no entran al classpath de ejecucion
+        assertThat(QWarning.warning).isNotNull();
+        assertThatThrownBy(() -> Class.forName("com.querydsl.apt.jpa.JPAAnnotationProcessor"))
+            .isInstanceOf(ClassNotFoundException.class);
+        assertThatThrownBy(() -> Class.forName("com.querydsl.codegen.Serializer"))
+            .isInstanceOf(ClassNotFoundException.class);
+    }
+
+    @Test
+    void securityConfigEnablesEagerHeaderWritingAndNginxEnforcesEdgeHeaders() throws IOException {
+        final String securityConfig = read("src/main/java/fr/shom/ping/PingApiKeycloakSecurityConfig.java");
+        assertThat(securityConfig)
+            .contains("setShouldWriteHeadersEagerly(true)")
+            .contains("ObjectPostProcessor<HeaderWriterFilter>");
+
+        final String nginx = read("db/servidor/nginx-seguridad.conf");
+        assertThat(nginx)
+            .contains("add_header X-Content-Type-Options \"nosniff\" always;")
+            .contains("add_header X-Frame-Options \"SAMEORIGIN\" always;")
+            .contains("add_header Referrer-Policy \"strict-origin-when-cross-origin\" always;")
+            .contains("add_header Content-Security-Policy ");
     }
 
     @Test

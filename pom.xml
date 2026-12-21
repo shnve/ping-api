@@ -38,18 +38,22 @@
         <io.jenetics.jpx.version>2.3.0</io.jenetics.jpx.version>
         <snakeyaml.version>2.0</snakeyaml.version>
         <commons-text.version>1.10.0</commons-text.version>
-        <jackson-dataformat-xml.version>2.14.1</jackson-dataformat-xml.version>
+        <!-- PISAC (spec-006 Etapa 3D): propiedades leidas por spring-boot-dependencies 3.4.13 para cerrar CVEs en Tomcat (10.1.58 fue omitida por Apache; 10.1.59 es el release oficial inmediato), Jackson BOM (gestiona tambien dataformat-xml y module-jakarta-xmlbind-annotations) y PostgreSQL -->
+        <tomcat.version>10.1.59</tomcat.version>
+        <jackson-bom.version>2.18.11</jackson-bom.version>
+        <postgresql.version>42.7.12</postgresql.version>
         <spring-security-oauth2-test-webmvc-addons.version>2.5.1</spring-security-oauth2-test-webmvc-addons.version>
         <!-- PISAC (spec-006 DA-2): CVE-2025-66516 / CVE-2025-54988; acotado a 4 modulos (sin standard-package ni pdf-module) -->
         <tika.version>3.2.3</tika.version>
-        <owasp-html-sanitizer.version>20220608.1</owasp-html-sanitizer.version>
+        <!-- PISAC (spec-006 Etapa 3D): parches CVE Trivy rootfs en sanitizador HTML, compresor RAR y Guava (variante -jre) -->
+        <owasp-html-sanitizer.version>20260101.1</owasp-html-sanitizer.version>
         <!-- PISAC (spec-006): retira commons-beanutils 1.9.4 transitivo (CVE-2025-48734) -->
         <commons-validator.version>1.10.0</commons-validator.version>
         <clamav-client.version>2.1.2</clamav-client.version>
-        <junrar.version>7.5.4</junrar.version>
+        <junrar.version>7.6.1</junrar.version>
         <modelmapper.version>3.1.1</modelmapper.version>
         <hsqldb.version>2.7.2</hsqldb.version>
-        <guava.version>32.1.3-jre</guava.version>
+        <guava.version>33.7.2-jre</guava.version>
         <commons-csv.version>1.10.0</commons-csv.version>
         <itext.version>8.0.2</itext.version>
         <spring-addons-keycloak.version>5.4.2</spring-addons-keycloak.version>
@@ -64,10 +68,14 @@
 
         <shedlock-spring.version>4.46.0</shedlock-spring.version>
         <shedlock-provider-jdbc-template.version>4.46.0</shedlock-provider-jdbc-template.version>
-        <jsoup.version>1.17.2</jsoup.version>
+        <!-- PISAC (spec-006 Etapa 3D): jsoup y transitivas fijadas en dependencyManagement (snappy, Bouncy Castle jdk18on, lz4, mchange) -->
+        <jsoup.version>1.23.2</jsoup.version>
+        <snappy-java.version>1.1.10.9</snappy-java.version>
+        <bouncycastle-jdk18on.version>1.86</bouncycastle-jdk18on.version>
+        <lz4-java.version>1.8.1</lz4-java.version>
+        <mchange-commons-java.version>0.6.0</mchange-commons-java.version>
         <!-- PISAC (spec-006 DA-3): linea 2.x para Spring Boot 3 (activa @RateLimiter via AutoConfiguration.imports) -->
         <resilience4j.version>2.3.0</resilience4j.version>
-        <jackson-module-jakarta-xmlbind-annotations.version>2.18.0</jackson-module-jakarta-xmlbind-annotations.version>
         <hypersistence-utils-hibernate-63.version>3.8.3</hypersistence-utils-hibernate-63.version>
     </properties>
 
@@ -85,6 +93,44 @@
                 <groupId>org.apache.commons</groupId>
                 <artifactId>commons-compress</artifactId>
                 <version>${commons-compress.version}</version>
+            </dependency>
+            <!-- PISAC (spec-006 Etapa 3D): transitivas de kafka-clients 3.8.1 -->
+            <dependency>
+                <groupId>org.xerial.snappy</groupId>
+                <artifactId>snappy-java</artifactId>
+                <version>${snappy-java.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.lz4</groupId>
+                <artifactId>lz4-java</artifactId>
+                <version>${lz4-java.version}</version>
+            </dependency>
+            <!-- PISAC (spec-006 Etapa 3D): alineacion de los 4 modulos Bouncy Castle jdk18on usados por Tika 3.2.3 (no altera bc*-jdk15on de test) -->
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcprov-jdk18on</artifactId>
+                <version>${bouncycastle-jdk18on.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcpkix-jdk18on</artifactId>
+                <version>${bouncycastle-jdk18on.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcutil-jdk18on</artifactId>
+                <version>${bouncycastle-jdk18on.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcjmail-jdk18on</artifactId>
+                <version>${bouncycastle-jdk18on.version}</version>
+            </dependency>
+            <!-- PISAC (spec-006 Etapa 3D): transitiva de quartz 2.3.2 (CVE-2026-55153; c3p0 ya excluido por BOM de Boot) -->
+            <dependency>
+                <groupId>com.mchange</groupId>
+                <artifactId>mchange-commons-java</artifactId>
+                <version>${mchange-commons-java.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -146,13 +192,7 @@
             <version>${querydsl.version}</version>
             <classifier>jakarta</classifier>
         </dependency>
-        <dependency>
-            <groupId>com.querydsl</groupId>
-            <artifactId>querydsl-apt</artifactId>
-            <version>${querydsl.version}</version>
-            <classifier>jakarta</classifier>
-            <scope>provided</scope>
-        </dependency>
+        <!-- PISAC (spec-006 Etapa 3D): querydsl-apt vive exclusivamente en annotationProcessorPaths (evita empaquetar apt/codegen/ecj en BOOT-INF/lib/) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
@@ -296,7 +336,6 @@
         <dependency>
             <groupId>com.fasterxml.jackson.module</groupId>
             <artifactId>jackson-module-jakarta-xmlbind-annotations</artifactId>
-            <version>${jackson-module-jakarta-xmlbind-annotations.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.commons</groupId>
@@ -487,6 +526,17 @@
                 <configuration>
                     <mainClass>fr.shom.ping.PingApiApplication</mainClass>
                     <jvmArguments>-Duser.timezone=UTC</jvmArguments>
+                    <!-- PISAC (spec-006 Etapa 3D): defensa en profundidad para excluir querydsl-apt y querydsl-codegen del JAR ejecutable -->
+                    <excludes>
+                        <exclude>
+                            <groupId>com.querydsl</groupId>
+                            <artifactId>querydsl-apt</artifactId>
+                        </exclude>
+                        <exclude>
+                            <groupId>com.querydsl</groupId>
+                            <artifactId>querydsl-codegen</artifactId>
+                        </exclude>
+                    </excludes>
                 </configuration>
             </plugin>
             <plugin>

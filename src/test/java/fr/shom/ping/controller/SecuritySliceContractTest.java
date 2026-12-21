@@ -7,14 +7,22 @@ import fr.shom.ping.service.CartographyJobService;
 import fr.shom.ping.service.CartographyService;
 import fr.shom.ping.service.NotificationSecuredService;
 import fr.shom.ping.service.S124Service;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -30,6 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     NotificationSecuredController.class,
     S124Controller.class
 })
+@Import(SecuritySliceContractTest.CommittedStreamProbeConfig.class)
 class SecuritySliceContractTest extends AbstractPingWebMvcTest {
 
     @MockitoBean
@@ -52,8 +61,40 @@ class SecuritySliceContractTest extends AbstractPingWebMvcTest {
         mockMvc.perform(get("/api/cartography/band-extents"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Referrer-Policy", "same-origin"))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("X-Frame-Options", "DENY"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "max-age=300, public"))
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$[0][0]").value(2));
+    }
+
+    @Test
+    void eagerHeaderWriterRetainsSecurityHeadersWhenControllerCommitsStreamEarly() throws Exception {
+        // PISAC (spec-006 Etapa 3D / CVE-2026-22732): cuando un endpoint de descarga hace flushBuffer() antes de salir
+        // del controlador, la escritura eager de HeaderWriterFilter conserva todas las cabeceras de seguridad
+        mockMvc.perform(get("/api/test-committed-stream"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Referrer-Policy", "same-origin"))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("X-Frame-Options", "DENY"))
+                .andExpect(content().string("stream-committed"));
+    }
+
+    @TestConfiguration
+    static class CommittedStreamProbeConfig {
+
+        @RestController
+        static class CommittedStreamProbeController {
+
+            @GetMapping(value = "/api/test-committed-stream", produces = MediaType.TEXT_PLAIN_VALUE)
+            public void streamAndCommit(HttpServletResponse response) throws IOException {
+                response.setStatus(HttpServletResponse.SC_OK);
+                response.setContentType(MediaType.TEXT_PLAIN_VALUE);
+                response.getOutputStream().write("stream-committed".getBytes(StandardCharsets.UTF_8));
+                response.flushBuffer();
+                assertThat(response.isCommitted()).isTrue();
+            }
+        }
     }
 
     @Test
