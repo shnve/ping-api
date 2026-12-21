@@ -39,8 +39,18 @@ KC_SERVER_URL="${KC_SERVER_URL:-http://localhost:8080/auth}"
 
 # PISAC (spec-002 V11-15): lista negra offline (sin consultar HIBP) instalada de forma idempotente en el contenedor.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-docker exec -i -u 0 "$CONTAINER" mkdir -p /opt/keycloak/data/password-blacklists
-docker cp "$SCRIPT_DIR/keycloak-password-blacklist.txt" "$CONTAINER:/opt/keycloak/data/password-blacklists/pisac-blacklist.txt"
+BLACKLIST_TARGET=/opt/keycloak/data/password-blacklists/pisac-blacklist.txt
+# PISAC (spec-006 D-7): si la lista negra está montada :ro (docker-compose.prod.yml / docker-compose.keycloak-prod.yml),
+# no se copia (docker cp fallaría contra un montaje de solo lectura y set -e abortaría el script). La detección se hace
+# desde el host: la imagen UBI-micro de Keycloak no garantiza grep dentro del contenedor.
+if docker inspect -f '{{range .Mounts}}{{println .Destination}}{{end}}' "$CONTAINER" | grep -qx "$BLACKLIST_TARGET"; then
+  echo ">> Lista negra montada en solo lectura en $CONTAINER; se omite docker cp"
+else
+  # Respaldo seguro (contenedor sin el montaje): copia idempotente como en spec-002
+  echo ">> Lista negra no montada en $CONTAINER; se copia con docker cp"
+  docker exec -i -u 0 "$CONTAINER" mkdir -p /opt/keycloak/data/password-blacklists
+  docker cp "$SCRIPT_DIR/keycloak-password-blacklist.txt" "$CONTAINER:$BLACKLIST_TARGET"
+fi
 
 for REALM in ping-pro ping-public; do
   if [ "$REALM" = "ping-pro" ]; then IDLE=600; MAX=28800; else IDLE=1800; MAX=43200; fi

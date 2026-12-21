@@ -5,7 +5,8 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.4.4</version>
+        <!-- PISAC (spec-006 DA-1): ultimo parche OSS de la linea 3.4 (Spring Framework/Security/Tomcat parcheados via BOM) -->
+        <version>3.4.13</version>
     </parent>
     <groupId>xxxx.ping</groupId>
     <artifactId>ping-api</artifactId>
@@ -26,27 +27,34 @@
         <jackson.datatype.jts.version>1.2.8</jackson.datatype.jts.version>
         <geotools.version>29.6</geotools.version>
         <libphonenumber.version>8.12.21</libphonenumber.version>
-        <commons-io.version>2.17.0</commons-io.version>
-        <commons-beanutils.version>1.9.4</commons-beanutils.version>
-        <commons.lang3.version>3.12.0</commons.lang3.version>
+        <!-- PISAC (spec-006): convergencia con Tika 3.2.3 (exige commons-io 2.20.0) -->
+        <commons-io.version>2.20.0</commons-io.version>
+        <!-- PISAC (spec-006): CVE-2025-48734 -->
+        <commons-beanutils.version>1.11.0</commons-beanutils.version>
+        <!-- PISAC (spec-006): CVE-2025-48924; el BOM 3.4.13 aun gestiona 3.17.0 (nombre de propiedad leido por el BOM) -->
+        <commons-lang3.version>3.20.0</commons-lang3.version>
+        <!-- PISAC (spec-006): convergencia con Tika 3.2.3 (exige commons-compress 1.28.0) -->
+        <commons-compress.version>1.28.0</commons-compress.version>
         <io.jenetics.jpx.version>2.3.0</io.jenetics.jpx.version>
         <snakeyaml.version>2.0</snakeyaml.version>
         <commons-text.version>1.10.0</commons-text.version>
         <jackson-dataformat-xml.version>2.14.1</jackson-dataformat-xml.version>
         <spring-security-oauth2-test-webmvc-addons.version>2.5.1</spring-security-oauth2-test-webmvc-addons.version>
-        <tika.version>2.9.3</tika.version>
+        <!-- PISAC (spec-006 DA-2): CVE-2025-66516 / CVE-2025-54988; acotado a 4 modulos (sin standard-package ni pdf-module) -->
+        <tika.version>3.2.3</tika.version>
         <owasp-html-sanitizer.version>20220608.1</owasp-html-sanitizer.version>
-        <commons-validator.version>1.7</commons-validator.version>
+        <!-- PISAC (spec-006): retira commons-beanutils 1.9.4 transitivo (CVE-2025-48734) -->
+        <commons-validator.version>1.10.0</commons-validator.version>
         <clamav-client.version>2.1.2</clamav-client.version>
         <junrar.version>7.5.4</junrar.version>
         <modelmapper.version>3.1.1</modelmapper.version>
         <hsqldb.version>2.7.2</hsqldb.version>
-        <json-smart.version>2.4.11</json-smart.version>
         <guava.version>32.1.3-jre</guava.version>
         <commons-csv.version>1.10.0</commons-csv.version>
         <itext.version>8.0.2</itext.version>
         <spring-addons-keycloak.version>5.4.2</spring-addons-keycloak.version>
-        <springdoc-openapi-starter-webmvc-ui.version>2.7.0</springdoc-openapi-starter-webmvc-ui.version>
+        <!-- PISAC (spec-006): ultima 2.8.x compatible con Spring Boot 3.4 (swagger-ui actualizado) -->
+        <springdoc-openapi-starter-webmvc-ui.version>2.8.8</springdoc-openapi-starter-webmvc-ui.version>
         <secom.version>0.0.50</secom.version>
 
         <scm.url.default>https://xxxx/ping/ping-api</scm.url.default>
@@ -57,7 +65,8 @@
         <shedlock-spring.version>4.46.0</shedlock-spring.version>
         <shedlock-provider-jdbc-template.version>4.46.0</shedlock-provider-jdbc-template.version>
         <jsoup.version>1.17.2</jsoup.version>
-        <resilience4j.version>1.7.1</resilience4j.version>
+        <!-- PISAC (spec-006 DA-3): linea 2.x para Spring Boot 3 (activa @RateLimiter via AutoConfiguration.imports) -->
+        <resilience4j.version>2.3.0</resilience4j.version>
         <jackson-module-jakarta-xmlbind-annotations.version>2.18.0</jackson-module-jakarta-xmlbind-annotations.version>
         <hypersistence-utils-hibernate-63.version>3.8.3</hypersistence-utils-hibernate-63.version>
     </properties>
@@ -68,6 +77,17 @@
         <url>${scm.url.default}</url>
         <tag>HEAD</tag>
     </scm>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- PISAC (spec-006): fija la version transitiva de commons-compress requerida por Tika 3.2.3 -->
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-compress</artifactId>
+                <version>${commons-compress.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
         <dependency>
@@ -373,9 +393,21 @@
             <artifactId>tika-core</artifactId>
             <version>${tika.version}</version>
         </dependency>
+        <!-- PISAC (spec-006 DA-2): solo deteccion MIME. Los detectores de contenedor (OOXML/OLE2/ODF/ZIP/GZip) viven en estos
+             modulos; se excluyen el paquete estandar completo y tika-parser-pdf-module (pdfbox). -->
         <dependency>
             <groupId>org.apache.tika</groupId>
-            <artifactId>tika-parsers-standard-package</artifactId>
+            <artifactId>tika-parser-zip-commons</artifactId>
+            <version>${tika.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.tika</groupId>
+            <artifactId>tika-parser-microsoft-module</artifactId>
+            <version>${tika.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.tika</groupId>
+            <artifactId>tika-parser-pkg-module</artifactId>
             <version>${tika.version}</version>
         </dependency>
 
@@ -387,7 +419,7 @@
 
         <dependency>
             <groupId>io.github.resilience4j</groupId>
-            <artifactId>resilience4j-spring-boot2</artifactId>
+            <artifactId>resilience4j-spring-boot3</artifactId>
             <version>${resilience4j.version}</version>
         </dependency>
         <dependency>

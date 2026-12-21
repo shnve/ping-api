@@ -1,6 +1,7 @@
 # PISAC: entorno local (estación de desarrollo). Los servidores usan docker-compose.prod.yml.
 # Requiere Docker Compose v2 (mem_limit, shm_size, bloques x-*). Mismos ajustes del paso 1 que en
 # los servidores: rotación de logs, shm_size de PostgreSQL y límite de memoria de Keycloak.
+# PISAC (spec-006 V11-18): mismas imágenes y digests @sha256 que producción (spec-006 §5.2); Mailpit solo aquí.
 
 x-logging: &logging
   logging:
@@ -26,7 +27,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
   geoserver:
-    image: kartoza/geoserver:latest
+    image: kartoza/geoserver:3.0.2@sha256:cf408abf5acff0deee0f3e583d25482b2f1d3165db759d3621ff0132df7b93ae
     container_name: geoserver_local
     restart: unless-stopped
     <<: *logging
@@ -44,7 +45,7 @@ services:
       - geoserver_data:/opt/geoserver/data_dir
       - "./geotiff:/mnt/geotiff"
   gdal_worker:
-    image: ghcr.io/osgeo/gdal:ubuntu-full-latest
+    image: ghcr.io/osgeo/gdal:ubuntu-full-3.8.4@sha256:4826cdfe7c9b3412c40f40a752d3d83e6a1712c3ea49c75639ed1b7dbab5c64a
     container_name: gdal_s100_transcoder
     <<: *logging
     depends_on:
@@ -54,7 +55,7 @@ services:
       - "./import_pdf_to_cog.sh:/import_pdf_to_cog.sh"
     command: /bin/bash /import_pdf_to_cog.sh
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.0
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406
     container_name: ping_keycloak
     restart: unless-stopped
     <<: *logging
@@ -78,7 +79,7 @@ services:
     command: start-dev
 
   zookeeper:
-    image: confluentinc/cp-zookeeper:7.3.2
+    image: confluentinc/cp-zookeeper:7.3.2@sha256:5971e800825ce61670124ff8c23f99ce42d95f6592bad4e9a9a77063f7a58af2
     container_name: zookeeper
     restart: unless-stopped
     <<: *logging
@@ -89,7 +90,7 @@ services:
       - "2181:2181"
 
   kafka:
-    image: confluentinc/cp-kafka:7.3.2
+    image: confluentinc/cp-kafka:7.3.2@sha256:724faab73e5a5d18a83f1f015a52dde0dfac32851dec62c5f0006d6125d45b99
     container_name: kafka
     restart: unless-stopped
     <<: *logging
@@ -107,7 +108,8 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
 
   mailpit:
-    image: axllent/mailpit:latest
+    # PISAC (spec-006 DA-10): solo desarrollo/pruebas; etiqueta latest inmovilizada por digest (verificado en 182)
+    image: axllent/mailpit:latest@sha256:b68349e3a014b90c5610bfb26b2ae36f3892d7b8cf25ee140c6c71c98d2fcf48
     container_name: ping-mailpit
     restart: unless-stopped
     <<: *logging
@@ -119,7 +121,7 @@ services:
   # Software libre (AGPL-3.0), sin costo por uso. Solo escucha en 127.0.0.1; el texto no sale del servidor.
   # Los modelos (unos 200 MB) se descargan la primera vez que arranca y quedan en el volumen libretranslate_models.
   libretranslate:
-    image: libretranslate/libretranslate:v1.9.6
+    image: libretranslate/libretranslate:v1.9.6@sha256:1de2d7056bb8ad607a412f4563d9abe324ff632b43b5be9428bcc8e213aebb32
     container_name: ping_libretranslate
     restart: unless-stopped
     <<: *logging

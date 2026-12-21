@@ -5,6 +5,8 @@
 .gitattributes text eol=lf
 .env.example text eol=lf
 db/keycloak-password-blacklist.txt text eol=lf
+db/docker-compose.prod.yml text eol=lf
+db/docker-compose.keycloak-prod.yml text eol=lf
 db/keycloak-themes/**/*.properties text eol=lf
 db/keycloak-themes/**/*.ftl text eol=lf
 db/keycloak-themes/**/*.css text eol=lf

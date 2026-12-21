@@ -71,8 +71,13 @@ public class CartographyProperties {
     /**
      * Imagen Docker de GDAL a utilizar en caso de no disponer de GDAL nativo en el sistema.
      */
+    // PISAC (spec-006 DA-6): etiqueta exacta + digest (paridad con GDAL 3.8.4 nativo); debe coincidir con application.yml
+    // (GDAL_DOCKER_IMAGE) y con gdal_worker en db/docker-compose*.yml. Prohibidas las etiquetas flotantes (latest).
+    public static final String DEFAULT_GDAL_DOCKER_IMAGE =
+        "ghcr.io/osgeo/gdal:ubuntu-full-3.8.4@sha256:4826cdfe7c9b3412c40f40a752d3d83e6a1712c3ea49c75639ed1b7dbab5c64a";
+
     @Builder.Default
-    private String dockerImage = "ghcr.io/osgeo/gdal:ubuntu-full-latest";
+    private String dockerImage = DEFAULT_GDAL_DOCKER_IMAGE;
 
     /**
      * Resolución DPI para rasterizar documentos PDF marítimos (por defecto 300 DPI).
