@@ -15,8 +15,10 @@
 #     envenenamiento de enlaces por cabecera Host).
 #   - Detrás de Nginx con HTTPS: Keycloak escucha HTTP solo en 127.0.0.1 (no accesible desde la red) y
 #     confía en las cabeceras X-Forwarded-* que pone Nginx.
-#   - Base de datos PostgreSQL 16 dedicada (`ping_keycloak_db`, postgres:16-alpine): Keycloak 26.8.0 exige
+#   - Base de datos PostgreSQL 16 dedicada (`ping_keycloak_db`, postgres:16.16-alpine): Keycloak 26.8.x exige
 #     PostgreSQL >= 14 (ping_api_db usa postgis:13-3.1) y además aísla las identidades de la BD operativa.
+#   - PISAC (spec-006 D-7/DA-9): lista negra de contraseñas montada en solo lectura (:ro).
+#   - PISAC (spec-006 DA-8): imagen de PostgreSQL fijada con etiqueta exacta + digest @sha256 (spec-006 §5.2).
 #
 # Variables nuevas en db/.env (ver .env.example):
 #   KEYCLOAK_PUBLIC_URL   URL pública con HTTPS, p. ej. https://pisac.shn.gob.ve/auth
@@ -25,7 +27,7 @@
 # =============================================================================================
 services:
   keycloak_db:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     container_name: ping_keycloak_db
     restart: unless-stopped
     logging:
@@ -70,11 +72,16 @@ services:
       - KC_HEALTH_ENABLED=true
       # Tema de inicio de sesión: URL del portal para «Volver al portal»
       - PISAC_PORTAL_URL=${PING_PORTAL_URL:?Defina PING_PORTAL_URL en .env}
-      # Mitigacion CVE-2026-114938 (Java4Shell) mientras OpenJDK del contenedor sea < 21.0.13.1
+      # Mitigacion CVE-2026-114938 (Java4Shell). PISAC (spec-006 CA-C5): 26.8.2 ya trae JDK 21.0.13.1;
+      # se conserva el flag como defensa en profundidad hasta cerrar la validación en 182/183.
       - JAVA_OPTS_APPEND=-XX:-UseBASE64Intrinsics
     ports: !override
       # Solo accesible desde el propio servidor (Nginx); no se publica en la red
       - "127.0.0.1:8180:8080"
+    volumes:
+      # PISAC (spec-006 D-7): Keycloak 26 lee las listas de ${kc.home.dir}/data/password-blacklists/ (kc.home.dir=/opt/keycloak).
+      # Compose fusiona por ruta de destino con los volúmenes de docker-compose.prod.yml.
+      - ./keycloak-password-blacklist.txt:/opt/keycloak/data/password-blacklists/pisac-blacklist.txt:ro
 
 volumes:
   keycloak_postgres_data:

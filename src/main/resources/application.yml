@@ -309,7 +309,7 @@ ping:
     geoserver-workspace: ${GEOSERVER_WORKSPACE:pisac_shn}
     geoserver-layer-group: ${GEOSERVER_LAYER_GROUP:cartografia_ve}
     geoserver-pdf-layer-group: ${GEOSERVER_PDF_LAYER_GROUP:cartografia_ve_pdf}
-    docker-image: ${GDAL_DOCKER_IMAGE:ghcr.io/osgeo/gdal:ubuntu-full-latest}
+    docker-image: ${GDAL_DOCKER_IMAGE:ghcr.io/osgeo/gdal:ubuntu-full-3.8.4@sha256:4826cdfe7c9b3412c40f40a752d3d83e6a1712c3ea49c75639ed1b7dbab5c64a}
     pdf-dpi: ${CARTOGRAPHY_PDF_DPI:300}
 
 kafka:

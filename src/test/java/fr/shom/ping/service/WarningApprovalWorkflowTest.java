@@ -15,6 +15,7 @@ import fr.shom.ping.model.Warning;
 import fr.shom.ping.model.enums.SerieType;
 import fr.shom.ping.model.enums.ServiceRole;
 import fr.shom.ping.model.enums.UserStatus;
+import fr.shom.ping.model.enums.WarningHazardTypeDetails;
 import fr.shom.ping.model.enums.WarningHazardTypeGeneral;
 import fr.shom.ping.model.enums.WarningStatus;
 import fr.shom.ping.model.predicate.WarningAdminSearchCriteria;
@@ -292,5 +293,51 @@ class WarningApprovalWorkflowTest {
             .isInstanceOf(ForbiddenException.class)
             .hasMessageContaining("different user");
         assertThat(published.getStatus()).isEqualTo(WarningStatus.PUBLISHED);
+    }
+
+    @Test
+    void requestApprovalAndApproveRejectMissingOrBlankMandatorySpanishEvenWhenTypeDetailsPresent() throws Exception {
+        serie.setMandatoryLanguages(Set.of("es", "en"));
+        when(proUserService.findByEmail("operador@shn.gob.ve")).thenReturn(operatorUser);
+        when(proUserService.findByEmail("aprobador@shn.gob.ve")).thenReturn(approverUser);
+
+        List<Set<LocalizedText>> invalidInformationCases = List.of(
+            Set.of(LocalizedText.builder().language("en").text("Buoy adrift.").build()),
+            Set.of(
+                LocalizedText.builder().language("es").text(null).build(),
+                LocalizedText.builder().language("en").text("Buoy adrift.").build()
+            ),
+            Set.of(
+                LocalizedText.builder().language("es").text("   ").build(),
+                LocalizedText.builder().language("en").text("Buoy adrift.").build()
+            )
+        );
+
+        for (Set<LocalizedText> invalidInfo : invalidInformationCases) {
+            Warning draft = buildValidWarning(WarningStatus.DRAFT);
+            FeaturePart draftPart = draft.getFeatureParts().first();
+            draftPart.setWarningHazardTypeDetails(Set.of(WarningHazardTypeDetails.BUOY_ADRIFT));
+            draftPart.setInformation(invalidInfo);
+            when(warningRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
+
+            assertThatThrownBy(() -> warningAdminService.requestApproval(draft.getId(), "operador@shn.gob.ve"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("At least one mandatory language is missing");
+            assertThat(draft.getStatus()).isEqualTo(WarningStatus.DRAFT);
+
+            Warning pending = buildValidWarning(WarningStatus.PENDING_APPROVAL);
+            pending.setApprovalRequestedBy(operatorUser);
+            FeaturePart pendingPart = pending.getFeatureParts().first();
+            pendingPart.setWarningHazardTypeDetails(Set.of(WarningHazardTypeDetails.BUOY_ADRIFT));
+            pendingPart.setInformation(invalidInfo);
+            when(warningRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+
+            assertThatThrownBy(() -> warningAdminService.approve(pending.getId(), "aprobador@shn.gob.ve"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("At least one mandatory language is missing");
+            assertThat(pending.getStatus()).isEqualTo(WarningStatus.PENDING_APPROVAL);
+        }
+
+        verify(secomService, never()).generatePublishedExchangeSetFile(any(), any());
     }
 }
