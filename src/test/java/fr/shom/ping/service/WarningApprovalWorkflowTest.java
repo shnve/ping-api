@@ -12,6 +12,8 @@ import fr.shom.ping.model.ServiceUser;
 import fr.shom.ping.model.ServiceUserRole;
 import fr.shom.ping.model.SubArea;
 import fr.shom.ping.model.Warning;
+import fr.shom.ping.model.dto.WarningDistributionEvent;
+import fr.shom.ping.model.enums.DistributionEventType;
 import fr.shom.ping.model.enums.SerieType;
 import fr.shom.ping.model.enums.ServiceRole;
 import fr.shom.ping.model.enums.UserStatus;
@@ -45,10 +47,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -79,6 +83,7 @@ class WarningApprovalWorkflowTest {
     @Mock private SecomService secomService;
     @Mock private S124ExchangeSetLocator s124ExchangeSetLocator;
     @Mock private AttachmentRepository attachmentRepository;
+    @Mock private ApplicationEventPublisher eventPublisher;
 
     private WarningAdminService warningAdminService;
     private UUID serviceId;
@@ -112,7 +117,8 @@ class WarningApprovalWorkflowTest {
             secomService,
             s124ExchangeSetLocator,
             attachmentRepository,
-            pingProperties
+            pingProperties,
+            eventPublisher
         );
 
         serviceId = UUID.randomUUID();
@@ -212,6 +218,12 @@ class WarningApprovalWorkflowTest {
         assertThat(draft.getWarningNumber()).isEqualTo(1);
         assertThat(draft.getApprovedBy()).isEqualTo(approverUser);
         verify(sseNotificationService).sendWarningApprovalDecisionNotification(draft, operatorUser, true, false, null);
+        verify(eventPublisher).publishEvent(argThat((Object evt) ->
+            evt instanceof WarningDistributionEvent dist
+                && draft.getId().equals(dist.warningId())
+                && dist.eventType() == DistributionEventType.PUBLISHED
+                && dist.occurredAtUtc() != null
+        ));
     }
 
     @Test
@@ -237,6 +249,12 @@ class WarningApprovalWorkflowTest {
         assertThat(published.getCancellationRequested()).isFalse();
         verify(sissyService).sendWarningPublishedOrCancelled(published);
         verify(sseNotificationService).sendWarningApprovalDecisionNotification(published, operatorUser, true, true, null);
+        verify(eventPublisher).publishEvent(argThat((Object evt) ->
+            evt instanceof WarningDistributionEvent dist
+                && published.getId().equals(dist.warningId())
+                && dist.eventType() == DistributionEventType.CANCELLED
+                && dist.occurredAtUtc() != null
+        ));
     }
 
     @Test

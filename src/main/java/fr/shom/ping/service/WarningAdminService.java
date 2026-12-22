@@ -21,12 +21,14 @@ import fr.shom.ping.model.dto.WarningAdminDetailDto;
 import fr.shom.ping.model.dto.WarningAdminEditDto;
 import fr.shom.ping.model.dto.WarningAdminTableDto;
 import fr.shom.ping.model.dto.WarningCreateDto;
+import fr.shom.ping.model.dto.WarningDistributionEvent;
 import fr.shom.ping.model.dto.WarningMaritimeEntityReferenceDto;
 import fr.shom.ping.model.dto.WarningReferenceAsPublicReferenceDto;
 import fr.shom.ping.model.dto.WarningReferenceDto;
 import fr.shom.ping.model.dto.WarningUpdateDto;
 import fr.shom.ping.model.dto.WarningUpdatePublishedDto;
 import fr.shom.ping.model.enums.DiffusionNavtexEmergencyLevel;
+import fr.shom.ping.model.enums.DistributionEventType;
 import fr.shom.ping.model.enums.S124v2OhiWarningType;
 import fr.shom.ping.model.enums.WarningReferenceCategoryEnum;
 import fr.shom.ping.model.enums.WarningStatus;
@@ -52,9 +54,9 @@ import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.ObjectUtils;
@@ -177,6 +179,8 @@ public class WarningAdminService {
     private final AttachmentRepository attachmentRepository;
 
     private final PingProperties pingProperties;
+
+    private final ApplicationEventPublisher eventPublisher;
 
 
     /**
@@ -1189,9 +1193,14 @@ public class WarningAdminService {
         cancelAutomaticallyWarningsInvalidatedByPublishedWarning(warning);
 
         sseNotificationService.sendWarningNotification(warning);
+        publishDistributionEvent(warning.getId(), DistributionEventType.PUBLISHED);
     }
 
-    @Async
+    /**
+     * PISAC (spec-009 M-3): generacion sincrona obligatoria antes del COMMIT de publicacion.
+     * La escritura y promocion atomica (ATOMIC_MOVE) de 124VE00*.ZIP debe concluir antes del COMMIT para que
+     * el listener AFTER_COMMIT de distribucion por correo y /api/warnings/{id}/s124 encuentren siempre el paquete.
+     */
     public void generateExchangeSet(Warning warning) {
         if (!checkWarningS124Capability(warning)) {
             return;
@@ -1245,6 +1254,7 @@ public class WarningAdminService {
                 } catch (IOException e) {
                     log.error("Failed to generate NAVTEX cancellation file", e);
                 }
+                publishDistributionEvent(cancelledWarning.getId(), DistributionEventType.CANCELLED);
             });
         }
     }
@@ -1348,6 +1358,7 @@ public class WarningAdminService {
             throw new ServiceException("Failed to generate NAVTEX cancellation file", e);
         }
 
+        publishDistributionEvent(savedWarning.getId(), DistributionEventType.CANCELLED);
         return savedWarning;
     }
 
@@ -1365,6 +1376,14 @@ public class WarningAdminService {
         } catch (IOException e) {
             throw new ServiceException("Failed to generate NAVTEX cancellation file", e);
         }
+        publishDistributionEvent(warning.getId(), DistributionEventType.CANCELLED);
+    }
+
+    private void publishDistributionEvent(UUID warningId, DistributionEventType eventType) {
+        if (eventPublisher == null || warningId == null) {
+            return;
+        }
+        eventPublisher.publishEvent(new WarningDistributionEvent(warningId, eventType, now()));
     }
 
     public void generateNavtexCancellationFile(Warning warning) throws IOException {
