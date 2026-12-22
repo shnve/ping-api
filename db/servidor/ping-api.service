@@ -4,9 +4,8 @@ After=network.target docker.service
 Wants=docker.service
 
 [Service]
-# PISAC (spec-002 A.3): usuario de sistema dedicado sin sudo (miembro del grupo docker) y rutas de produccion.
-# En producción usar un usuario de sistema dedicado sin sudo (ej. User=pisac, miembro del grupo docker)
-# y ajustar WorkingDirectory y la ruta del .jar a /home/pisac/pisac_prod/ping-api.
+# PISAC (spec-002 A.3): usuario de sistema dedicado sin sudo y FUERA del grupo docker, con rutas de produccion.
+# Con 10-endurecimiento.conf (PrivateTmp=yes), GDAL corre de forma nativa en el host (gdal-bin >= 3.8).
 User=pisac
 Group=pisac
 WorkingDirectory=/home/pisac/pisac_prod/ping-api
@@ -20,6 +19,7 @@ NoNewPrivileges=true
 ExecStart=/usr/bin/java \
   -Xms6g -Xmx6g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 \
   -XX:-UseBASE64Intrinsics \
+  -Djava.awt.headless=true \
   -Duser.timezone=UTC \
   -Dserver.address=127.0.0.1 \
   -Dserver.error.include-message=never \

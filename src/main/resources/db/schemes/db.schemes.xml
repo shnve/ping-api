@@ -90,4 +90,5 @@
     <include file="classpath:db/schemes/db.schemes-shomar-secom-spatial-indexes.xml" />
     <include file="classpath:db/schemes/db.schemes-shomar-user-manual-onboarding.xml" />
     <include file="classpath:db/schemes/db.schemes-shomar-signature-audit.xml" />
+    <include file="classpath:db/schemes/db.schemes-shomar-distribution-recipients.xml" />
 </databaseChangeLog>
