@@ -84,7 +84,8 @@ public class WarningService {
     public WarningDetailDto findOne(UUID id) {
         final Warning warning = getWarningById(id);
 
-        if (asList(WarningStatus.DRAFT, WarningStatus.MODEL).contains(warning.getStatus())) {
+        // PISAC: /api/warnings/{id} solo expone advertencias/avisos publicados o cancelados (excluye DRAFT, PENDING_APPROVAL y MODEL)
+        if (warning.getStatus() != PUBLISHED && warning.getStatus() != WarningStatus.CANCELLED) {
             throw new ForbiddenException("error.api.warning-current-status-invalid");
         }
 

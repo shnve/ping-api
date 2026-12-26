@@ -460,6 +460,10 @@ resilience4j:
         limitForPeriod: 5
         limitRefreshPeriod: 60s
         timeoutDuration: 1s
+      rateLimiterBulletinPdfAPI:
+        limitForPeriod: 15
+        limitRefreshPeriod: 60s
+        timeoutDuration: 2s
 
 ---
 spring:
