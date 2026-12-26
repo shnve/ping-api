@@ -107,6 +107,7 @@ ping:
       - GET
       - POST
       - PUT
+      - PATCH
       - DELETE
       - OPTIONS
     allowed-headers:
@@ -540,6 +541,7 @@ ping:
       - GET
       - POST
       - PUT
+      - PATCH
       - DELETE
       - OPTIONS
     allowed-headers:
