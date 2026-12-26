@@ -40,6 +40,8 @@ import fr.shom.ping.model.enums.WarningReferenceCategoryEnum;
 import fr.shom.ping.model.enums.WarningStatus;
 import fr.shom.ping.properties.CartographyProperties;
 import fr.shom.ping.properties.SubscriptionNotificationProperties;
+import fr.shom.ping.utils.PdfCartographyFrameResolver;
+import fr.shom.ping.utils.PdfCartographyFrameResolver.PdfBandFrame;
 import fr.shom.ping.utils.WarningUtil;
 import java.awt.BasicStroke;
 import java.awt.Font;
@@ -102,7 +104,11 @@ public class WarningEnglishPdfService {
     private static final int WMS_DPI = 181;
     private static final int WMS_CONNECT_TIMEOUT_MS = 1500;
     private static final int WMS_READ_TIMEOUT_MS = 2500;
-    private static final double MIN_HALF_SPAN_M = 3500.0;
+    private static final java.awt.Color WATER_BG_AWT = new java.awt.Color(227, 244, 250);
+    private static final double FALLBACK_GROUP_EMPTY_THRESHOLD = 0.85;
+
+    private record ResolvedWmsCanvas(BufferedImage image, double[] bbox3857) {
+    }
 
     private static final DeviceRgb NAVY = new DeviceRgb(0, 43, 92);
     private static final DeviceRgb MUTED = new DeviceRgb(71, 85, 105);
@@ -757,26 +763,29 @@ public class WarningEnglishPdfService {
         for (Geometry g : geometries3857) {
             totalEnv.expandToInclude(g.getEnvelopeInternal());
         }
-        final double[] bbox = computeFramedBbox3857(totalEnv);
+        final double[] rawExtent3857 = new double[]{
+            totalEnv.getMinX(), totalEnv.getMinY(), totalEnv.getMaxX(), totalEnv.getMaxY()
+        };
 
-        BufferedImage canvas = tryFetchLocalGeoserverWms(bbox);
-        final boolean hasWmsBase = canvas != null;
-        if (canvas == null) {
-            canvas = new BufferedImage(MAP_WIDTH_PX, MAP_HEIGHT_PX, BufferedImage.TYPE_INT_ARGB);
-        }
+        final ResolvedWmsCanvas resolved = resolveWmsCanvasAndFrame(rawExtent3857);
+        final double[] bbox = resolved.bbox3857();
+        final boolean hasWmsBase = resolved.image() != null;
+        final BufferedImage canvas = new BufferedImage(MAP_WIDTH_PX, MAP_HEIGHT_PX, BufferedImage.TYPE_INT_ARGB);
 
         final Graphics2D g2 = canvas.createGraphics();
         try {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
 
-            if (!hasWmsBase) {
+            if (hasWmsBase) {
+                // PISAC: rellenar fondo marino #E3F4FA bajo la carta transparente (sin marco azul exterior)
+                g2.setColor(WATER_BG_AWT);
+                g2.fillRect(0, 0, MAP_WIDTH_PX, MAP_HEIGHT_PX);
+                g2.drawImage(resolved.image(), 0, 0, MAP_WIDTH_PX, MAP_HEIGHT_PX, null);
+            } else {
                 drawSchematicMarineBackground(g2, bbox);
             }
             drawVectorGeometries(g2, geometries3857, bbox);
-            g2.setColor(new java.awt.Color(0, 43, 92));
-            g2.setStroke(new BasicStroke(2f));
-            g2.drawRect(1, 1, MAP_WIDTH_PX - 2, MAP_HEIGHT_PX - 2);
         } finally {
             g2.dispose();
         }
@@ -786,83 +795,95 @@ public class WarningEnglishPdfService {
         return out.toByteArray();
     }
 
-    private static double[] computeFramedBbox3857(Envelope env) {
-        final double cx = (env.getMinX() + env.getMaxX()) / 2.0;
-        final double cy = (env.getMinY() + env.getMaxY()) / 2.0;
-        double halfW = Math.max((env.getWidth() / 2.0) * 1.35, MIN_HALF_SPAN_M);
-        double halfH = Math.max((env.getHeight() / 2.0) * 1.35, MIN_HALF_SPAN_M * ((double) MAP_HEIGHT_PX / MAP_WIDTH_PX));
-
-        final double targetAspect = (double) MAP_WIDTH_PX / MAP_HEIGHT_PX;
-        if (halfW / halfH < targetAspect) {
-            halfW = halfH * targetAspect;
-        } else {
-            halfH = halfW / targetAspect;
+    private ResolvedWmsCanvas resolveWmsCanvasAndFrame(double[] rawExtent3857) {
+        List<Number[]> bandExtents = List.of();
+        if (wmsFetchEnabled && cartographyService != null) {
+            try {
+                final List<Number[]> fetched = cartographyService.getBandExtents();
+                if (fetched != null) {
+                    bandExtents = fetched;
+                }
+            } catch (Exception | LinkageError | InternalError ex) {
+                log.debug("Indice de cobertura por banda no disponible para PDF: {}", ex.getMessage());
+            }
         }
-        return new double[]{cx - halfW, cy - halfH, cx + halfW, cy + halfH};
-    }
 
-    private BufferedImage tryFetchLocalGeoserverWms(double[] bbox3857) {
+        final PdfBandFrame initialFrame = PdfCartographyFrameResolver.resolveSingleBandPdfFrame(
+            rawExtent3857, MAP_WIDTH_PX, MAP_HEIGHT_PX, WMS_DPI, bandExtents, 6
+        );
+
         if (!wmsFetchEnabled || cartographyProperties == null
             || StringUtils.isBlank(cartographyProperties.getGeoserverUrl())) {
-            return null;
+            return new ResolvedWmsCanvas(null, initialFrame.bbox3857());
         }
+
         try {
             final URI baseUri = URI.create(cartographyProperties.getGeoserverUrl().trim());
             if (!isAllowedLocalGeoserverUri(baseUri)) {
-                return null;
+                return new ResolvedWmsCanvas(null, initialFrame.bbox3857());
             }
             final String workspace = StringUtils.defaultIfBlank(cartographyProperties.getGeoserverWorkspace(), "pisac_shn");
             final String layerGroup = StringUtils.defaultIfBlank(
                 cartographyProperties.getGeoserverPdfLayerGroup(), "cartografia_ve_pdf"
             );
 
-            // Intenta primero la banda individual optima con STYLES=raster (evita margenes en blanco y MaxScaleDenominator interactivo)
-            final List<Integer> candidateBands = selectCandidateBands(bbox3857);
-            for (Integer band : candidateBands) {
-                final String bandLayer = workspace + ":banda" + band;
-                final BufferedImage bandImg = executeWmsGetMap(
-                    baseUri, workspace, bandLayer, WMS_SINGLE_BAND_STYLE, bbox3857
-                );
-                if (hasNonUniformCartographyPixels(bandImg)) {
-                    return toArgbCopy(bandImg);
+            // PISAC: iterar desde la banda mas detallada hacia abajo; si la imagen cae en el margen transparente (collar > 3 %),
+            // descender a la banda inferior inmediata recalculando escala y bbox3857 (alineado con fetchBestSingleBandPdfImage).
+            BufferedImage bestBandImage = null;
+            double[] bestBandBbox = initialFrame.bbox3857();
+            double bestEmptyRatio = Double.POSITIVE_INFINITY;
+
+            if (!bandExtents.isEmpty()) {
+                int maxBand = 6;
+                while (maxBand >= 2) {
+                    final PdfBandFrame frame = (maxBand == 6)
+                        ? initialFrame
+                        : PdfCartographyFrameResolver.resolveSingleBandPdfFrame(
+                            rawExtent3857, MAP_WIDTH_PX, MAP_HEIGHT_PX, WMS_DPI, bandExtents, maxBand
+                        );
+                    if (frame.band() == null || frame.band() > maxBand) {
+                        break;
+                    }
+                    final String bandLayer = workspace + ":banda" + frame.band();
+                    final BufferedImage bandImg = executeWmsGetMap(
+                        baseUri, workspace, bandLayer, WMS_SINGLE_BAND_STYLE, frame.bbox3857()
+                    );
+                    if (bandImg != null) {
+                        final double emptyRatio = PdfCartographyFrameResolver.measureEmptyRatio(bandImg);
+                        if (emptyRatio <= PdfCartographyFrameResolver.PDF_MAX_EMPTY_RATIO) {
+                            return new ResolvedWmsCanvas(bandImg, frame.bbox3857());
+                        }
+                        if (emptyRatio < bestEmptyRatio) {
+                            bestEmptyRatio = emptyRatio;
+                            bestBandImage = bandImg;
+                            bestBandBbox = frame.bbox3857();
+                        }
+                    }
+                    maxBand = frame.band() - 1;
+                }
+
+                if (bestBandImage != null && bestEmptyRatio < FALLBACK_GROUP_EMPTY_THRESHOLD) {
+                    return new ResolvedWmsCanvas(bestBandImage, bestBandBbox);
                 }
             }
 
             final BufferedImage groupImg = executeWmsGetMap(
-                baseUri, workspace, workspace + ":" + layerGroup, WMS_GROUP_DEFAULT_STYLE, bbox3857
+                baseUri, workspace, workspace + ":" + layerGroup, WMS_GROUP_DEFAULT_STYLE, initialFrame.bbox3857()
             );
-            return groupImg != null ? toArgbCopy(groupImg) : null;
-        } catch (Exception ex) {
-            log.debug("WMS local no disponible para PDF en ingles (se usa lienzo esquematico): {}", ex.getMessage());
-            return null;
-        }
-    }
-
-    private List<Integer> selectCandidateBands(double[] bbox3857) {
-        final List<Integer> bands = new ArrayList<>();
-        if (cartographyService == null) {
-            return bands;
-        }
-        try {
-            final double[] minLonLat = toWgs84LonLat(bbox3857[0], bbox3857[1]);
-            final double[] maxLonLat = toWgs84LonLat(bbox3857[2], bbox3857[3]);
-            final double cLon = (minLonLat[0] + maxLonLat[0]) / 2.0;
-            final double cLat = (minLonLat[1] + maxLonLat[1]) / 2.0;
-            for (Number[] entry : cartographyService.getBandExtents()) {
-                if (entry == null || entry.length < 5) {
-                    continue;
-                }
-                final int band = entry[0].intValue();
-                if (cLon >= entry[1].doubleValue() && cLat >= entry[2].doubleValue()
-                    && cLon <= entry[3].doubleValue() && cLat <= entry[4].doubleValue()
-                    && !bands.contains(band)) {
-                    bands.add(band);
+            if (groupImg != null) {
+                final double groupEmpty = PdfCartographyFrameResolver.measureEmptyRatio(groupImg);
+                if (bestBandImage == null || groupEmpty <= bestEmptyRatio) {
+                    return new ResolvedWmsCanvas(groupImg, initialFrame.bbox3857());
                 }
             }
-        } catch (Exception ignored) {
-            // Si el indice no esta disponible, cae directamente al layer group cartografia_ve_pdf
+            if (bestBandImage != null && bestEmptyRatio < 1.0) {
+                return new ResolvedWmsCanvas(bestBandImage, bestBandBbox);
+            }
+            return new ResolvedWmsCanvas(null, initialFrame.bbox3857());
+        } catch (Exception ex) {
+            log.debug("WMS local no disponible para PDF en ingles (se usa lienzo esquematico): {}", ex.getMessage());
+            return new ResolvedWmsCanvas(null, initialFrame.bbox3857());
         }
-        return bands;
     }
 
     static URI buildWmsGetMapUri(
@@ -878,7 +899,7 @@ public class WarningEnglishPdfService {
         );
         final String encodedStyle = URLEncoder.encode(StringUtils.defaultString(stylesParam), StandardCharsets.UTF_8);
         final String query = "SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap"
-            + "&FORMAT=image%2Fpng&TRANSPARENT=false&BGCOLOR=0xE3F4FA&SRS=EPSG%3A3857"
+            + "&FORMAT=image%2Fpng&TRANSPARENT=true&SRS=EPSG%3A3857"
             + "&LAYERS=" + URLEncoder.encode(layersParam, StandardCharsets.UTF_8)
             + "&STYLES=" + encodedStyle
             + "&WIDTH=" + MAP_WIDTH_PX + "&HEIGHT=" + MAP_HEIGHT_PX
@@ -936,34 +957,8 @@ public class WarningEnglishPdfService {
             || "[::1]".equals(lower) || "geoserver".equals(lower) || "geoserver_local".equals(lower);
     }
 
-    private static boolean hasNonUniformCartographyPixels(BufferedImage img) {
-        if (img == null || img.getWidth() < 16 || img.getHeight() < 16) {
-            return false;
-        }
-        final int refRgb = img.getRGB(img.getWidth() / 2, img.getHeight() / 2);
-        for (int y = 20; y < img.getHeight() - 20; y += 28) {
-            for (int x = 20; x < img.getWidth() - 20; x += 28) {
-                if (img.getRGB(x, y) != refRgb) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static BufferedImage toArgbCopy(BufferedImage src) {
-        final BufferedImage copy = new BufferedImage(MAP_WIDTH_PX, MAP_HEIGHT_PX, BufferedImage.TYPE_INT_ARGB);
-        final Graphics2D g = copy.createGraphics();
-        try {
-            g.drawImage(src, 0, 0, MAP_WIDTH_PX, MAP_HEIGHT_PX, null);
-        } finally {
-            g.dispose();
-        }
-        return copy;
-    }
-
     private static void drawSchematicMarineBackground(Graphics2D g2, double[] bbox) {
-        g2.setColor(new java.awt.Color(227, 244, 250));
+        g2.setColor(WATER_BG_AWT);
         g2.fillRect(0, 0, MAP_WIDTH_PX, MAP_HEIGHT_PX);
 
         g2.setColor(new java.awt.Color(186, 214, 232));

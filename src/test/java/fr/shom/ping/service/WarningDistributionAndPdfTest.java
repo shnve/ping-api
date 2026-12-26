@@ -37,6 +37,8 @@ import fr.shom.ping.repository.SerieRepository;
 import fr.shom.ping.service.SmtpEmailService.EmailAttachment;
 import fr.shom.ping.service.WarningDistributionHydratorService.DistributionSnapshot;
 import fr.shom.ping.service.email.PisacEmailTemplate;
+import fr.shom.ping.utils.PdfCartographyFrameResolver;
+import fr.shom.ping.utils.PdfCartographyFrameResolver.PdfBandFrame;
 import fr.shom.ping.utils.SerieS124Eligibility;
 import jakarta.mail.BodyPart;
 import jakarta.mail.MessagingException;
@@ -617,7 +619,7 @@ class WarningDistributionAndPdfTest {
 
     @Test
     void englishPdfWmsGetMapIncludesMandatoryStylesParameterValidatesSchemeAndToleratesLinkageErrors() throws Exception {
-        // 1) Verificacion unitaria directa de la URL WMS 1.1.1 (STYLES=raster por banda y STYLES= vacio en grupo)
+        // 1) Verificacion unitaria directa de la URL WMS 1.1.1 (TRANSPARENT=true, STYLES=raster por banda y STYLES= vacio en grupo)
         URI base = URI.create("http://127.0.0.1:8082/geoserver/");
         double[] bbox = new double[]{-7455000.0, 1184000.0, -7448000.0, 1188500.0};
 
@@ -629,6 +631,8 @@ class WarningDistributionAndPdfTest {
             .contains("SERVICE=WMS")
             .contains("VERSION=1.1.1")
             .contains("REQUEST=GetMap")
+            .contains("TRANSPARENT=true")
+            .doesNotContain("BGCOLOR=")
             .contains("LAYERS=pisac_shn%3Abanda5")
             .contains("&STYLES=raster&")
             .contains("SRS=EPSG%3A3857");
@@ -637,6 +641,7 @@ class WarningDistributionAndPdfTest {
             base, "pisac_shn", "pisac_shn:cartografia_ve_pdf", WarningEnglishPdfService.WMS_GROUP_DEFAULT_STYLE, bbox
         );
         assertThat(groupUri.toString())
+            .contains("TRANSPARENT=true")
             .contains("LAYERS=pisac_shn%3Acartografia_ve_pdf")
             .contains("&STYLES=&");
 
@@ -648,18 +653,27 @@ class WarningDistributionAndPdfTest {
         assertThat(WarningEnglishPdfService.isAllowedLocalGeoserverUri(URI.create("http://169.254.169.254/latest"))).isFalse();
         assertThat(WarningEnglishPdfService.isAllowedLocalGeoserverUri(URI.create("http://external.example.org/geoserver"))).isFalse();
 
-        // 3) Prueba de extremo a extremo contra servidor HTTP loopback efimero: banda5 vacia -> fallback a cartografia_ve_pdf
+        // 3) Prueba extremo a extremo contra servidor HTTP loopback:
+        //    banda5 con margen transparente (> 3 % collar) -> desciende a banda4 recalculando bbox3857 a escala 1:55.000
         List<String> capturedRequests = new CopyOnWriteArrayList<>();
-        byte[] uniformPng = createTestPng(64, 64, false);
-        byte[] nonUniformChartPng = createTestPng(64, 64, true);
+        byte[] collarMostlyEmptyPng = createCollarPng(64, 64, 0.45);
+        byte[] fullyEmptyPng = createCollarPng(64, 64, 1.0);
+        byte[] fullCoverageChartPng = createCollarPng(64, 64, 0.0);
+        java.util.concurrent.atomic.AtomicBoolean returnFullyEmptyForBand5 =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
         HttpServer wmsStub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         wmsStub.createContext("/geoserver/pisac_shn/wms", exchange -> {
             String rawQuery = exchange.getRequestURI().getRawQuery();
             capturedRequests.add(rawQuery);
-            byte[] payload = rawQuery != null && rawQuery.contains("cartografia_ve_pdf")
-                ? nonUniformChartPng
-                : uniformPng;
+            byte[] payload;
+            if (rawQuery != null && (rawQuery.contains("banda4") || rawQuery.contains("cartografia_ve_pdf"))) {
+                payload = fullCoverageChartPng;
+            } else if (returnFullyEmptyForBand5.get()) {
+                payload = fullyEmptyPng;
+            } else {
+                payload = collarMostlyEmptyPng;
+            }
             exchange.getResponseHeaders().set("Content-Type", "image/png");
             exchange.sendResponseHeaders(200, payload.length);
             exchange.getResponseBody().write(payload);
@@ -678,7 +692,8 @@ class WarningDistributionAndPdfTest {
             cartoProps.setGeoserverPdfLayerGroup("cartografia_ve_pdf");
 
             when(cartographyService.getBandExtents()).thenReturn(List.<Number[]>of(
-                new Number[]{5, -67.5, 10.0, -66.0, 11.0}
+                new Number[]{5, -67.5, 10.0, -66.0, 11.0},
+                new Number[]{4, -68.0, 9.5, -65.5, 11.5}
             ));
 
             WarningEnglishPdfService pdfService = new WarningEnglishPdfService(
@@ -689,14 +704,31 @@ class WarningDistributionAndPdfTest {
             assertThat(capturedRequests).hasSize(2);
             assertThat(capturedRequests.get(0))
                 .contains("LAYERS=pisac_shn%3Abanda5")
-                .contains("STYLES=raster");
+                .contains("STYLES=raster")
+                .contains("TRANSPARENT=true");
+            assertThat(capturedRequests.get(1))
+                .contains("LAYERS=pisac_shn%3Abanda4")
+                .contains("STYLES=raster")
+                .contains("TRANSPARENT=true");
+            // El BBOX recalculado para banda4 (1:55.000) es mayor que el de banda5 (1:18.000)
+            assertThat(extractBboxWidthFromQuery(capturedRequests.get(1)))
+                .isGreaterThan(extractBboxWidthFromQuery(capturedRequests.get(0)) * 2.5);
+
+            // 4) Si la unica banda en indice viene 100 % vacia, cae al grupo cartografia_ve_pdf
+            capturedRequests.clear();
+            returnFullyEmptyForBand5.set(true);
+            when(cartographyService.getBandExtents()).thenReturn(List.<Number[]>of(
+                new Number[]{5, -67.5, 10.0, -66.0, 11.0}
+            ));
+            byte[] fallbackGroupPdf = pdfService.generateEnglishBulletinPdf(buildSampleEnglishWarning(WarningStatus.PUBLISHED), false);
+            assertThat(fallbackGroupPdf).hasSizeGreaterThan(4096);
+            assertThat(capturedRequests).hasSize(2);
             assertThat(capturedRequests.get(1))
                 .contains("LAYERS=pisac_shn%3Acartografia_ve_pdf")
                 .contains("STYLES=&");
 
-            // 4) Resiliencia M-2 ante InternalError durante renderizado del recuadro cartografico
+            // 5) Resiliencia M-2 ante InternalError durante renderizado del recuadro cartografico
             when(cartographyService.getBandExtents()).thenThrow(new InternalError("Simulated headless fontconfig error"));
-            // Si getBandExtents lanza InternalError dentro de tryFetchLocalGeoserverWms/addMapSnapshotIfAvailable, el PDF igual se genera
             byte[] resilientPdf = pdfService.generateEnglishBulletinPdf(buildSampleEnglishWarning(WarningStatus.PUBLISHED), false);
             assertThat(new String(resilientPdf, 0, 5, StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
         } finally {
@@ -704,19 +736,75 @@ class WarningDistributionAndPdfTest {
         }
     }
 
-    private static byte[] createTestPng(int w, int h, boolean withChartDetail) throws IOException {
+    @Test
+    void pdfCartographyFrameResolverMatchesBandScalesClampsToChartEdgesAndMeasuresAlphaCollar() {
+        double[] pt3857 = PdfCartographyFrameResolver.toMercator3857(-66.9375, 10.6083333);
+        double[] pointExtent = new double[]{pt3857[0], pt3857[1], pt3857[0], pt3857[1]};
+
+        List<Number[]> extents = List.of(
+            new Number[]{6, -66.95, 10.59, -66.92, 10.63},
+            new Number[]{3, -69.0, 9.5, -64.0, 12.5},
+            new Number[]{2, -76.0, 5.8, -55.0, 20.7}
+        );
+
+        PdfBandFrame b6Frame = PdfCartographyFrameResolver.resolveSingleBandPdfFrame(pointExtent, 920, 600, 181, extents, 6);
+        assertThat(b6Frame.band()).isEqualTo(6);
+        double b6Width = b6Frame.bbox3857()[2] - b6Frame.bbox3857()[0];
+        assertThat(b6Width).isBetween(600.0, 750.0);
+
+        PdfBandFrame b3Frame = PdfCartographyFrameResolver.resolveSingleBandPdfFrame(pointExtent, 920, 600, 181, extents, 3);
+        assertThat(b3Frame.band()).isEqualTo(3);
+        double b3Width = b3Frame.bbox3857()[2] - b3Frame.bbox3857()[0];
+        assertThat(b3Width).isBetween(22000.0, 26000.0);
+
+        // Poligono costero extenso (~30 km) que excede la carta de banda 6 -> desciende automaticamente a banda 3
+        double[] wideCoastalExtent = new double[]{
+            pt3857[0] - 15000.0, pt3857[1] - 9000.0, pt3857[0] + 15000.0, pt3857[1] + 9000.0
+        };
+        PdfBandFrame autoSteppedFrame = PdfCartographyFrameResolver.resolveSingleBandPdfFrame(
+            wideCoastalExtent, 920, 600, 181, extents, 6
+        );
+        assertThat(autoSteppedFrame.band()).isEqualTo(3);
+
+        // Medicion de canal alfa en collar transparente
+        BufferedImage cleanImg = createArgbCollarImage(200, 200, 0.02);
+        BufferedImage collarImg = createArgbCollarImage(200, 200, 0.25);
+        assertThat(PdfCartographyFrameResolver.measureEmptyRatio(cleanImg))
+            .isLessThanOrEqualTo(PdfCartographyFrameResolver.PDF_MAX_EMPTY_RATIO);
+        assertThat(PdfCartographyFrameResolver.measureEmptyRatio(collarImg))
+            .isGreaterThan(PdfCartographyFrameResolver.PDF_MAX_EMPTY_RATIO);
+    }
+
+    private static double extractBboxWidthFromQuery(String rawQuery) {
+        for (String param : rawQuery.split("&")) {
+            if (param.startsWith("BBOX=")) {
+                String decoded = java.net.URLDecoder.decode(param.substring(5), StandardCharsets.UTF_8);
+                String[] parts = decoded.split(",");
+                return Double.parseDouble(parts[2]) - Double.parseDouble(parts[0]);
+            }
+        }
+        throw new IllegalArgumentException("BBOX missing in query: " + rawQuery);
+    }
+
+    private static BufferedImage createArgbCollarImage(int w, int h, double emptyFraction) {
         BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        int opaqueStartX = (int) Math.round(w * emptyFraction);
         Graphics2D g = img.createGraphics();
         try {
-            g.setColor(new Color(227, 244, 250));
-            g.fillRect(0, 0, w, h);
-            if (withChartDetail) {
-                g.setColor(new Color(0, 43, 92));
-                g.fillRect(0, 0, w / 2, h / 2);
+            g.setColor(new Color(227, 244, 250, 255));
+            g.fillRect(opaqueStartX, 0, Math.max(0, w - opaqueStartX), h);
+            if (opaqueStartX < w) {
+                g.setColor(new Color(180, 160, 110, 255));
+                g.fillRect(Math.max(opaqueStartX, w / 2), h / 4, w / 4, h / 4);
             }
         } finally {
             g.dispose();
         }
+        return img;
+    }
+
+    private static byte[] createCollarPng(int w, int h, double emptyFraction) throws IOException {
+        BufferedImage img = createArgbCollarImage(w, h, emptyFraction);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ImageIO.write(img, "png", out);
         return out.toByteArray();

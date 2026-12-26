@@ -1289,6 +1289,27 @@ public class WarningAdminService {
         return proUser;
     }
 
+    // PISAC: tanto operadores/administradores como aprobadores del organismo pueden solicitar la cancelacion
+    // de una advertencia o aviso vigente; la ejecucion efectiva siempre exige visto bueno de un segundo
+    // SERVICE_APPROVER distinto (regla estricta de 4 ojos en approve()).
+    private ProUser checkAndGetCancellationRequester(String username, Serie serie) {
+        ProUser proUser = proUserService.findByEmail(username);
+
+        if (proUser == null) {
+            throw new ForbiddenException();
+        }
+
+        if (proUser instanceof ServiceUser serviceUser) {
+            UUID serviceId = serie.getMaritimeService().getId();
+            if (serviceUser.getRoles().stream()
+                .noneMatch(role -> role.getServiceId().equals(serviceId) &&
+                    asList(SERVICE_ADMIN, SERVICE_OPERATOR, SERVICE_APPROVER).contains(role.getServiceRole()))) {
+                throw new ForbiddenException("User has no mandatory role for serviceId " + serviceId);
+            }
+        }
+        return proUser;
+    }
+
     private ServiceUser checkAndGetApprover(String username, Serie serie) {
         ProUser proUser = proUserService.findByEmail(username);
         if (proUser == null || proUser.getStatus() != ENABLED || !(proUser instanceof ServiceUser serviceUser)) {
@@ -1313,7 +1334,7 @@ public class WarningAdminService {
     public UUID requestCancellation(UUID id, String comment, String username) {
         final Warning warning = repository.findById(id).orElseThrow(NotFoundException::new);
         final Serie serie = warning.getSerie();
-        ProUser proUser = checkAndGetProUser(username, serie);
+        ProUser proUser = checkAndGetCancellationRequester(username, serie);
         if (proUser.getStatus() != ENABLED) {
             throw new ForbiddenException("Current user is not enabled");
         }

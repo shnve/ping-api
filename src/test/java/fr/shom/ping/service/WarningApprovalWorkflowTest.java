@@ -314,6 +314,46 @@ class WarningApprovalWorkflowTest {
     }
 
     @Test
+    void approverCanInitiateCancellationRequestWhileFourEyesRuleRequiresDistinctSecondApprover() throws ServiceException {
+        ServiceUser secondApprover = ServiceUser.builder()
+            .id(UUID.randomUUID())
+            .email("aprobador2@shn.gob.ve")
+            .firstname("Elena")
+            .lastname("JefaSala")
+            .status(UserStatus.ENABLED)
+            .service(serie.getMaritimeService())
+            .roles(Set.of(ServiceUserRole.builder().serviceId(serviceId).serviceRole(ServiceRole.SERVICE_APPROVER).build()))
+            .build();
+
+        Warning published = buildValidWarning(WarningStatus.PUBLISHED);
+        published.setWarningNumber(31);
+        published.setYear(2026);
+        when(warningRepository.findById(published.getId())).thenReturn(Optional.of(published));
+        when(warningRepository.save(any(Warning.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(proUserService.findByEmail("aprobador@shn.gob.ve")).thenReturn(approverUser);
+        when(proUserService.findByEmail("aprobador2@shn.gob.ve")).thenReturn(secondApprover);
+
+        // El primer aprobador solicita la cancelacion: queda pendiente (no se cancela en 1 paso)
+        warningAdminService.requestCancellation(published.getId(), "Peligro retirado por Guardacostas", "aprobador@shn.gob.ve");
+        assertThat(published.getStatus()).isEqualTo(WarningStatus.PUBLISHED);
+        assertThat(published.getCancellationRequested()).isTrue();
+        assertThat(published.getCancellationRequestComment()).isEqualTo("Peligro retirado por Guardacostas");
+        assertThat(published.getApprovalRequestedBy()).isEqualTo(approverUser);
+
+        // El mismo aprobador NO puede otorgarse visto bueno a si mismo (regla de 4 ojos intacta)
+        assertThatThrownBy(() -> warningAdminService.approve(published.getId(), "aprobador@shn.gob.ve"))
+            .isInstanceOf(ForbiddenException.class)
+            .hasMessageContaining("different user");
+        assertThat(published.getStatus()).isEqualTo(WarningStatus.PUBLISHED);
+
+        // Un segundo aprobador distinto otorga el visto bueno y ejecuta la cancelacion
+        warningAdminService.approve(published.getId(), "aprobador2@shn.gob.ve");
+        assertThat(published.getStatus()).isEqualTo(WarningStatus.CANCELLED);
+        assertThat(published.getCancellationRequested()).isFalse();
+        assertThat(published.getApprovedBy()).isEqualTo(secondApprover);
+    }
+
+    @Test
     void requestApprovalAndApproveRejectMissingOrBlankMandatorySpanishEvenWhenTypeDetailsPresent() throws Exception {
         serie.setMandatoryLanguages(Set.of("es", "en"));
         when(proUserService.findByEmail("operador@shn.gob.ve")).thenReturn(operatorUser);
