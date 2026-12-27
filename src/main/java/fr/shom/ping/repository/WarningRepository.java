@@ -102,4 +102,8 @@ public interface WarningRepository extends JpaRepository<Warning, UUID>, Queryds
     List<UUID> getCancelledWarningIdsBySerie(List<UUID> warningIdsToBeCancel, Serie serie);
 
     List<Warning> findAllByStatusAndSerie(WarningStatus status, Serie serie);
+
+    // PISAC (spec-005 V11-09): lectura ligera de IDs publicados fuera de transaccion larga para re-firma masiva S-124
+    @Query("SELECT w.id FROM Warning w WHERE w.status = :status ORDER BY w.publicationTime DESC, w.id ASC")
+    List<UUID> findIdsByStatusOrderByPublicationTimeDesc(WarningStatus status);
 }

@@ -8,7 +8,9 @@ x-logging: &logging
 
 services:
   ping_api_clamav:
-    image: clamav/clamav:stable_base
+    # PISAC (spec-006 V11-18): stable_base fijada por digest (elimina la deriva entre 182 y 183); freshclam sigue
+    # actualizando las firmas en el volumen clam_db.
+    image: clamav/clamav:stable_base@sha256:ee425afd8686954aa1cb6588d92d38ede7b26323e8a1c16b4a9fa1d05032463a
     container_name: ping_api_clamav
     restart: unless-stopped
     <<: *logging

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<databaseChangeLog xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   logicalFilePath="db.schemes-shn-bulletins-index.xml"
+                   xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.5.xsd">
+
+    <!--
+        PISAC: Indice parcial aditivo para consultas publicas de Boletines Mensuales y Anuales
+        (estados PUBLISHED y CANCELLED ordenados por publication_time UTC).
+    -->
+    <changeSet id="DB.Schemes.SHN.Bulletins.PartialPubTimeIndex" author="SHN Venezuela" dbms="postgresql">
+        <sql stripComments="true">
+            CREATE INDEX IF NOT EXISTS idx_warning_bulletin_pubtime
+                ON warning (publication_time DESC, serie_id, status)
+                WHERE status IN ('PUBLISHED', 'CANCELLED') AND publication_time IS NOT NULL;
+        </sql>
+        <rollback>
+            <sql stripComments="true">
+                DROP INDEX IF EXISTS idx_warning_bulletin_pubtime;
+            </sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

@@ -1,15 +1,31 @@
 package fr.shom.ping.service;
 
 import fr.shom.ping.model.EmailToSend;
+import io.github.resilience4j.core.IntervalFunction;
+import io.github.resilience4j.retry.Retry;
+import io.github.resilience4j.retry.RetryConfig;
+import jakarta.mail.AuthenticationFailedException;
+import jakarta.mail.MessagingException;
+import jakarta.mail.SendFailedException;
+import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
+import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
+import org.springframework.mail.MailAuthenticationException;
+import org.springframework.mail.MailParseException;
+import org.springframework.mail.MailPreparationException;
+import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
@@ -49,6 +65,28 @@ public class SmtpEmailService {
     @Value("${SMTP_FROM_DISPLAY_NAME:PISAC - SHOMAR Venezuela}")
     private String smtpFromDisplayName;
 
+    // PISAC (spec-002 V11-12): reintentos exponenciales (1 s -> 2 s -> 4 s) solo ante fallos transitorios del SMTP
+    static final int MAX_SEND_ATTEMPTS = 4;
+    static final int SMTP_TIMEOUT_MS = 10000;
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+)");
+
+    /** Costura de pruebas: permite sustituir el remitente real por un doble. */
+    @FunctionalInterface
+    interface MailSenderFactory {
+        JavaMailSenderImpl create();
+    }
+
+    private MailSenderFactory mailSenderFactory = this::createMailSender;
+    private long retryInitialIntervalMs = 1000L;
+
+    void setMailSenderFactory(MailSenderFactory mailSenderFactory) {
+        this.mailSenderFactory = mailSenderFactory;
+    }
+
+    void setRetryInitialIntervalMs(long retryInitialIntervalMs) {
+        this.retryInitialIntervalMs = retryInitialIntervalMs;
+    }
+
     public void sendEmail(EmailToSend emailToSend) {
         if (emailToSend == null || StringUtils.isBlank(emailToSend.getRecipients())) {
             log.warn("No se puede enviar correo: destinatario vacío");
@@ -78,7 +116,7 @@ public class SmtpEmailService {
             StringUtils.defaultIfBlank(emailToSend.getSubject(), "Notificación PISAC")));
 
         try {
-            JavaMailSenderImpl mailSender = buildMailSender();
+            JavaMailSenderImpl mailSender = mailSenderFactory.create();
             MimeMessage mimeMessage = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, MimeMessageHelper.MULTIPART_MODE_MIXED_RELATED,
                 StandardCharsets.UTF_8.name());
@@ -109,11 +147,17 @@ public class SmtpEmailService {
                 }
             }
 
-            mailSender.send(mimeMessage);
+            final Retry retry = Retry.of("pisac-smtp", RetryConfig.custom()
+                .maxAttempts(MAX_SEND_ATTEMPTS)
+                .intervalFunction(IntervalFunction.ofExponentialBackoff(retryInitialIntervalMs, 2.0))
+                .retryOnException(SmtpEmailService::isTransientFailure)
+                .failAfterMaxAttempts(false)
+                .build());
+            retry.executeRunnable(() -> mailSender.send(mimeMessage));
             log.info("Correo SMTP enviado exitosamente a {} con asunto '{}'", Arrays.toString(recipients), subject);
         } catch (Exception ex) {
-            log.error("Error al enviar correo SMTP a '{}' con asunto '{}': {}",
-                emailToSend.getRecipients(), subject, ex.getMessage(), ex);
+            log.error("Error al enviar correo SMTP (destinatarios: {}) con asunto '{}': {}",
+                recipients.length, subject, sanitizeErrorMessage(ex.getMessage()));
         }
     }
 
@@ -125,6 +169,45 @@ public class SmtpEmailService {
         return body.replace(INSTITUTIONAL_HEADER_HTML, "").replace(INSTITUTIONAL_SIGNATURE_HTML, "");
     }
 
+    /** Transitorio = red/conexion/tiempo agotado (se reintenta); permanente = autenticacion, direcciones o formato (no se reintenta). */
+    static boolean isTransientFailure(Throwable error) {
+        final List<Throwable> chain = collectCauses(error, new ArrayList<>());
+        for (Throwable cause : chain) {
+            if (cause instanceof MailAuthenticationException || cause instanceof AuthenticationFailedException
+                || cause instanceof MailParseException || cause instanceof MailPreparationException
+                || cause instanceof AddressException || cause instanceof SendFailedException) {
+                return false;
+            }
+        }
+        for (Throwable cause : chain) {
+            if (cause instanceof IOException || cause instanceof MessagingException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Aplana la cadena de causas incluyendo las excepciones por mensaje de MailSendException#getFailedMessages (fallos SMTP 4xx/5xx). */
+    private static List<Throwable> collectCauses(Throwable error, List<Throwable> acc) {
+        for (Throwable cause = error; cause != null && acc.size() < 50; cause = cause.getCause()) {
+            acc.add(cause);
+            if (cause instanceof MailSendException sendException) {
+                for (Exception failed : sendException.getFailedMessages().values()) {
+                    collectCauses(failed, acc);
+                }
+            }
+        }
+        return acc;
+    }
+    /** Enmascara direcciones de correo y valores de credenciales antes de registrar el error. */
+    static String sanitizeErrorMessage(String message) {
+        if (message == null) {
+            return "";
+        }
+        String masked = EMAIL_PATTERN.matcher(message).replaceAll("***@$1");
+        return masked.replaceAll("(?i)(password|passwd|pwd|token|secret)\\s*[=:]\\s*\\S+", "$1=***");
+    }
+
     private JavaMailSenderImpl buildMailSender() {
         JavaMailSenderImpl mailSender = new JavaMailSenderImpl();
         mailSender.setHost(smtpHost);
@@ -133,9 +216,9 @@ public class SmtpEmailService {
 
         Properties props = mailSender.getJavaMailProperties();
         props.put("mail.transport.protocol", "smtp");
-        props.put("mail.smtp.connectiontimeout", "15000");
-        props.put("mail.smtp.timeout", "15000");
-        props.put("mail.smtp.writetimeout", "15000");
+        props.put("mail.smtp.connectiontimeout", String.valueOf(SMTP_TIMEOUT_MS));
+        props.put("mail.smtp.timeout", String.valueOf(SMTP_TIMEOUT_MS));
+        props.put("mail.smtp.writetimeout", String.valueOf(SMTP_TIMEOUT_MS));
 
         if (StringUtils.isNotBlank(smtpUser)) {
             mailSender.setUsername(smtpUser);
@@ -161,6 +244,8 @@ public class SmtpEmailService {
         return buildMailSender();
     }
 
+    public record EmailAttachment(String filename, Resource resource, String contentType) {}
+
     /**
      * PISAC: envía un correo institucional maquetado con {@link PisacEmailTemplate} (cabecera SHOMAR, logo en línea
      * {@code cid:pisac-logo} y versión texto plano) incluyendo un recurso adjunto (ej. manual de usuario en PDF).
@@ -169,13 +254,40 @@ public class SmtpEmailService {
      */
     public boolean sendEmailWithAttachment(EmailToSend emailToSend, String attachmentFilename, Resource attachmentResource,
         String contentType) {
-        if (emailToSend == null || StringUtils.isBlank(emailToSend.getRecipients())) {
-            log.warn("No se puede enviar correo con adjunto: destinatario vacío");
-            return false;
-        }
         if (attachmentResource == null || !attachmentResource.exists()) {
             log.error("No se puede enviar correo con adjunto: el recurso '{}' no existe", attachmentFilename);
             return false;
+        }
+        return sendEmailWithAttachments(
+            emailToSend,
+            List.of(new EmailAttachment(attachmentFilename, attachmentResource, contentType)),
+            Locale.of("es")
+        );
+    }
+
+    /**
+     * PISAC (spec-009): envía un correo institucional con uno o varios adjuntos (PDF y/o S-124 .ZIP),
+     * plantilla en el idioma solicitado y reintentos exponenciales Resilience4j ante fallos SMTP transitorios.
+     */
+    public boolean sendEmailWithAttachments(
+        EmailToSend emailToSend,
+        List<EmailAttachment> attachments,
+        Locale templateLocale
+    ) {
+        if (emailToSend == null || StringUtils.isBlank(emailToSend.getRecipients())) {
+            log.warn("No se puede enviar correo con adjuntos: destinatario vacío");
+            return false;
+        }
+        if (attachments == null || attachments.isEmpty()) {
+            log.warn("No se puede enviar correo con adjuntos: lista de adjuntos vacía");
+            return false;
+        }
+        for (EmailAttachment att : attachments) {
+            if (att == null || att.resource() == null || !att.resource().exists()) {
+                log.error("No se puede enviar correo con adjuntos: el recurso '{}' no existe",
+                    att != null ? att.filename() : "null");
+                return false;
+            }
         }
 
         final String[] recipients = Arrays.stream(emailToSend.getRecipients().split("[,;]"))
@@ -191,20 +303,25 @@ public class SmtpEmailService {
             .toArray(String[]::new);
 
         if (recipients.length == 0) {
-            log.warn("No se encontraron destinatarios válidos en '{}'", emailToSend.getRecipients());
+            log.warn("No se encontraron destinatarios válidos para envío con adjuntos");
             return false;
         }
 
+        final Locale effectiveLocale = templateLocale != null ? templateLocale : Locale.of("es");
+        final String defaultSubject = "en".equalsIgnoreCase(effectiveLocale.getLanguage())
+            ? "PISAC Notification"
+            : "Notificación PISAC";
         final String subject = StringUtils.normalizeSpace(StringEscapeUtils.unescapeHtml4(
-            StringUtils.defaultIfBlank(emailToSend.getSubject(), "Notificación PISAC")));
-        final String safeFilename = StringUtils.defaultIfBlank(StringUtils.trimToNull(attachmentFilename), "adjunto.pdf");
-        final String safeContentType = StringUtils.defaultIfBlank(StringUtils.trimToNull(contentType), "application/pdf");
+            StringUtils.defaultIfBlank(emailToSend.getSubject(), defaultSubject)));
 
         try {
-            JavaMailSenderImpl mailSender = createMailSender();
+            JavaMailSenderImpl mailSender = mailSenderFactory.create();
             MimeMessage mimeMessage = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, MimeMessageHelper.MULTIPART_MODE_MIXED_RELATED,
-                StandardCharsets.UTF_8.name());
+            MimeMessageHelper helper = new MimeMessageHelper(
+                mimeMessage,
+                MimeMessageHelper.MULTIPART_MODE_MIXED_RELATED,
+                StandardCharsets.UTF_8.name()
+            );
 
             if (StringUtils.isNotBlank(smtpFromDisplayName)) {
                 helper.setFrom(new InternetAddress(smtpFrom, smtpFromDisplayName, StandardCharsets.UTF_8.name()));
@@ -223,22 +340,38 @@ public class SmtpEmailService {
             } else {
                 final String safeContent = emailTemplate.sanitizeContent(stripLegacyLayout(body));
                 final boolean withLogo = emailTemplate.logo().exists();
-                helper.setText(emailTemplate.renderText(subject, safeContent),
-                    emailTemplate.renderHtml(subject, safeContent, withLogo));
+                helper.setText(
+                    emailTemplate.renderText(subject, safeContent, effectiveLocale),
+                    emailTemplate.renderHtml(subject, safeContent, withLogo, effectiveLocale)
+                );
                 if (withLogo) {
                     helper.addInline(PisacEmailTemplate.LOGO_CID, emailTemplate.logo(), PisacEmailTemplate.LOGO_CONTENT_TYPE);
                 }
             }
 
-            helper.addAttachment(safeFilename, attachmentResource, safeContentType);
+            final List<String> attachedNames = new ArrayList<>(attachments.size());
+            for (EmailAttachment att : attachments) {
+                final String safeName = StringUtils.defaultIfBlank(StringUtils.trimToNull(att.filename()), "attachment.bin");
+                final String safeType = StringUtils.defaultIfBlank(
+                    StringUtils.trimToNull(att.contentType()), "application/octet-stream"
+                );
+                helper.addAttachment(safeName, att.resource(), safeType);
+                attachedNames.add(safeName);
+            }
 
-            mailSender.send(mimeMessage);
-            log.info("Correo SMTP con adjunto '{}' enviado exitosamente a {} con asunto '{}'",
-                safeFilename, Arrays.toString(recipients), subject);
+            final Retry retry = Retry.of("pisac-smtp-attachments", RetryConfig.custom()
+                .maxAttempts(MAX_SEND_ATTEMPTS)
+                .intervalFunction(IntervalFunction.ofExponentialBackoff(retryInitialIntervalMs, 2.0))
+                .retryOnException(SmtpEmailService::isTransientFailure)
+                .failAfterMaxAttempts(true)
+                .build());
+            retry.executeRunnable(() -> mailSender.send(mimeMessage));
+            log.info("Correo SMTP con adjuntos {} enviado exitosamente ({} destinatario(s)) con asunto '{}'",
+                attachedNames, recipients.length, subject);
             return true;
         } catch (Exception ex) {
-            log.error("Error al enviar correo SMTP con adjunto '{}' a '{}' con asunto '{}': {}",
-                safeFilename, emailToSend.getRecipients(), subject, ex.getMessage(), ex);
+            log.error("Error al enviar correo SMTP con adjuntos ({} destinatario(s)) con asunto '{}': {}",
+                recipients.length, subject, sanitizeErrorMessage(ex.getMessage()));
             return false;
         }
     }

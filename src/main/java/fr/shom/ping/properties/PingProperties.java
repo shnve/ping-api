@@ -40,6 +40,12 @@ public class PingProperties {
     private Integer secomPageSizeMax;
 
     @Builder.Default
+    private Integer secomMaxWktLength = 8192;
+
+    @Builder.Default
+    private Integer secomMaxWktVertices = 500;
+
+    @Builder.Default
     private boolean bypassExternalAnalysisFingerprint = false;
 
     @Builder.Default
@@ -76,18 +82,29 @@ public class PingProperties {
 
     @Getter
     @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
     @Builder
     public static class S100CertificateConfiguration {
         private String aliasCa;
         private String aliasShom;
+        @Builder.Default
+        private String signingAlgorithm = "SHA384withECDSA";
     }
 
     @Getter
     @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
     @Builder
     public static class SECOMCertificateConfiguration {
         private String aliasCa;
         private String aliasSecom;
+        /** Algoritmo DigitalSignatureAlgorithmEnum de IEC 63173-2 (por defecto SHA2_384_WITH_ECDSA -> SHA384withECDSA). */
+        @Builder.Default
+        private String digitalSignatureAlgorithm = "SHA2_384_WITH_ECDSA";
+        @Builder.Default
+        private boolean compressionFlag = false;
     }
 
     @Getter

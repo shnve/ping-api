@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<databaseChangeLog xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   logicalFilePath="db.schemes-shomar-signature-audit.xml"
+                   xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.5.xsd">
+
+    <changeSet id="DB.Schemes.SHOMAR.Secom.S100SignatureAuditLog" author="SHN Venezuela">
+        <createTable tableName="s100_signature_audit_log">
+            <column name="id" type="${id.type}">
+                <constraints primaryKey="true" primaryKeyName="pk_s100_signature_audit_log" nullable="false"/>
+            </column>
+            <column name="batch_id" type="${id.type}"/>
+            <column name="signed_at_utc" type="${timestamp.type}">
+                <constraints nullable="false"/>
+            </column>
+            <column name="warning_id" type="${id.type}">
+                <constraints nullable="false"/>
+            </column>
+            <column name="warning_full_number" type="VARCHAR(128)"/>
+            <column name="language" type="VARCHAR(5)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="dataset_identifier" type="${varchar2.255.type}">
+                <constraints nullable="false"/>
+            </column>
+            <column name="operation_type" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="status" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="gml_sha384" type="VARCHAR(96)"/>
+            <column name="zip_sha256" type="VARCHAR(64)"/>
+            <column name="s100_cert_serial" type="VARCHAR(128)"/>
+            <column name="s100_cert_subject" type="VARCHAR(512)"/>
+            <column name="s100_cert_sha256" type="VARCHAR(64)"/>
+            <column name="secom_cert_serial" type="VARCHAR(128)"/>
+            <column name="secom_cert_subject" type="VARCHAR(512)"/>
+            <column name="secom_cert_sha256" type="VARCHAR(64)"/>
+            <column name="s100_signing_algorithm" type="VARCHAR(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="secom_signing_algorithm" type="VARCHAR(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="triggered_by" type="${varchar2.255.type}">
+                <constraints nullable="false"/>
+            </column>
+            <column name="error_code" type="VARCHAR(128)"/>
+            <column name="error_summary" type="${varchar2.255.type}"/>
+        </createTable>
+
+        <createIndex tableName="s100_signature_audit_log" indexName="idx_s100_sig_audit_signed_at">
+            <column name="signed_at_utc"/>
+        </createIndex>
+        <createIndex tableName="s100_signature_audit_log" indexName="idx_s100_sig_audit_warning_id">
+            <column name="warning_id"/>
+        </createIndex>
+        <createIndex tableName="s100_signature_audit_log" indexName="idx_s100_sig_audit_batch_id">
+            <column name="batch_id"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>

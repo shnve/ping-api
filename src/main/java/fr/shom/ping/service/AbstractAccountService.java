@@ -45,7 +45,7 @@ public abstract class AbstractAccountService<T extends User> {
         try {
             realmResource.users().get(user.getKeycloakId().toString()).resetPassword(credential);
         } catch (BadRequestException e) {
-            throw new RuntimeException("error.api.password-updated");
+            throw new fr.shom.ping.exception.BadRequestException("message.error.api.password-updated");
         }
     }
 }

@@ -78,6 +78,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -104,7 +105,6 @@ import static java.util.Optional.ofNullable;
 @Component
 public final class S124v2Util {
     public static final String DEFAULT_LANGUAGE = "es";
-    private static final CustomGMLWriter GML_WRITER;
     public static final String SRS_NAME = "http://www.opengis.net/def/crs/EPSG/0/4326";
     private static final String DATASET_FILE_IDENTIFIER = "ID_FILE_SEE_SECOM.xml";
     private static final String DATASET_TOPIC_CATEGORY = S100TopicCategoryCode.TRANSPORTATION.getCode();
@@ -113,8 +113,6 @@ public final class S124v2Util {
     private static final XmlMapper XML_MAPPER;
 
     static {
-        GML_WRITER = new CustomGMLWriter();
-        GML_WRITER.setSrsName(SRS_NAME);
         XML_MAPPER = new XmlMapper();
         XML_MAPPER.registerModule(new JavaTimeModule()).configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
 
@@ -202,11 +200,11 @@ public final class S124v2Util {
         Map<String, String> informationByLangMap = new HashMap<>();
 
         Optional<LocalizedText> informationByRequestedLanguage = part.getInformation().stream()
-            .filter(localizedText -> localizedText.getLanguage().equals(lang))
+            .filter(localizedText -> localizedText != null && Objects.equals(localizedText.getLanguage(), lang))
             .findFirst();
         Optional<LocalizedText> informationByDefaultLanguage =
             part.getInformation().stream()
-                .filter(localizedText -> localizedText.getLanguage().equals(DEFAULT_LANGUAGE))
+                .filter(localizedText -> localizedText != null && Objects.equals(localizedText.getLanguage(), DEFAULT_LANGUAGE))
                 .findFirst();
 
         String information = null;
@@ -216,18 +214,23 @@ public final class S124v2Util {
             information = informationByDefaultLanguage.get().getText();
         }
 
-        informationByLangMap.put(lang, information);
+        if (StringUtils.isNotBlank(information)) {
+            informationByLangMap.put(lang, information);
+        }
 
-        Set<String> optionalLanguages = warning.getSerie().getOptionalLanguages();
-
-        part.getInformation().stream()
-            .filter(localizedText -> !localizedText.getLanguage().equals(lang))
-            .filter(localizedText -> optionalLanguages.contains(localizedText.getLanguage()))
-            .forEach(localizedText -> {
-                if (!localizedText.getText().isEmpty()) {
-                    informationByLangMap.put(localizedText.getLanguage(), localizedText.getText());
-                }
-            });
+        Set<String> optionalLanguages = warning.getSerie() != null ? warning.getSerie().getOptionalLanguages() : null;
+        if (optionalLanguages != null) {
+            part.getInformation().stream()
+                .filter(localizedText -> localizedText != null
+                    && localizedText.getLanguage() != null
+                    && !localizedText.getLanguage().equals(lang))
+                .filter(localizedText -> optionalLanguages.contains(localizedText.getLanguage()))
+                .forEach(localizedText -> {
+                    if (StringUtils.isNotBlank(localizedText.getText())) {
+                        informationByLangMap.put(localizedText.getLanguage(), localizedText.getText());
+                    }
+                });
+        }
 
         String partId = formatNWPartId(preambleId, part.getPosition());
         buildFeaturePart(warning, part, informationByLangMap, partId, memberDto, lang);
@@ -281,8 +284,9 @@ public final class S124v2Util {
 
     private List<S124v2WarningInformation.S124Information> buildInformations(Map<String, String> informationByLangMap) {
         return informationByLangMap.entrySet().stream()
+            .filter(entry -> entry.getKey() != null && StringUtils.isNotBlank(entry.getValue()))
             // PISAC: en S-124 (ES y EN) las coordenadas no van en <S124:text> porque ya viajan en <S124:geometry>
-            .map(entry -> Map.entry(entry.getKey(), S124TextSanitizer.stripCoordinates(entry.getValue())))
+            .map(entry -> Map.entry(entry.getKey(), Objects.toString(S124TextSanitizer.stripCoordinates(entry.getValue()), "")))
             .filter(entry -> StringUtils.isNotBlank(entry.getValue()))
             .map(entry -> S124v2WarningInformation.S124Information.builder()
                 .language(getLanguageCode(entry.getKey()))
@@ -491,7 +495,6 @@ public final class S124v2Util {
 
     private static void buildGeometry(String partId, Integer position, Feature feature, List<S124v2Geometry> s124Geometries) throws ServiceException {
         String geometryId = formatGeometryId(partId, position);
-        GML_WRITER.setCustomAttributes(Map.of("gml:id", geometryId));
         Geometry geometry = feature.getGeometry();
         final Point point;
         if (geometry instanceof Point) {
@@ -650,7 +653,7 @@ public final class S124v2Util {
         return warning.getNameOfSeries();
     }
 
-    static String formatWarningFullNumberByLanguage(String lang, Warning warning) {
+    public static String formatWarningFullNumberByLanguage(String lang, Warning warning) {
         String nameOfSeries = getNameOfSeriesByLanguage(lang, warning);
         String warningNumber = warning.getWarningNumber().toString();
         String warningYear = Year.of(warning.getYear()).format(DateTimeFormatter.ofPattern("uu"));

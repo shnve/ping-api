@@ -1,6 +1,5 @@
 package fr.shom.ping.utils.survey;
 
-import com.epam.parso.impl.SasFileParser;
 import fr.shom.ping.exception.ConvertException;
 import fr.shom.ping.exception.ServiceException;
 import fr.shom.ping.model.Survey;

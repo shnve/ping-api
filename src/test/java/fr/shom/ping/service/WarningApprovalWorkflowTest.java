@@ -12,9 +12,12 @@ import fr.shom.ping.model.ServiceUser;
 import fr.shom.ping.model.ServiceUserRole;
 import fr.shom.ping.model.SubArea;
 import fr.shom.ping.model.Warning;
+import fr.shom.ping.model.dto.WarningDistributionEvent;
+import fr.shom.ping.model.enums.DistributionEventType;
 import fr.shom.ping.model.enums.SerieType;
 import fr.shom.ping.model.enums.ServiceRole;
 import fr.shom.ping.model.enums.UserStatus;
+import fr.shom.ping.model.enums.WarningHazardTypeDetails;
 import fr.shom.ping.model.enums.WarningHazardTypeGeneral;
 import fr.shom.ping.model.enums.WarningStatus;
 import fr.shom.ping.model.predicate.WarningAdminSearchCriteria;
@@ -44,10 +47,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -78,6 +83,7 @@ class WarningApprovalWorkflowTest {
     @Mock private SecomService secomService;
     @Mock private S124ExchangeSetLocator s124ExchangeSetLocator;
     @Mock private AttachmentRepository attachmentRepository;
+    @Mock private ApplicationEventPublisher eventPublisher;
 
     private WarningAdminService warningAdminService;
     private UUID serviceId;
@@ -111,7 +117,8 @@ class WarningApprovalWorkflowTest {
             secomService,
             s124ExchangeSetLocator,
             attachmentRepository,
-            pingProperties
+            pingProperties,
+            eventPublisher
         );
 
         serviceId = UUID.randomUUID();
@@ -211,6 +218,12 @@ class WarningApprovalWorkflowTest {
         assertThat(draft.getWarningNumber()).isEqualTo(1);
         assertThat(draft.getApprovedBy()).isEqualTo(approverUser);
         verify(sseNotificationService).sendWarningApprovalDecisionNotification(draft, operatorUser, true, false, null);
+        verify(eventPublisher).publishEvent(argThat((Object evt) ->
+            evt instanceof WarningDistributionEvent dist
+                && draft.getId().equals(dist.warningId())
+                && dist.eventType() == DistributionEventType.PUBLISHED
+                && dist.occurredAtUtc() != null
+        ));
     }
 
     @Test
@@ -236,6 +249,12 @@ class WarningApprovalWorkflowTest {
         assertThat(published.getCancellationRequested()).isFalse();
         verify(sissyService).sendWarningPublishedOrCancelled(published);
         verify(sseNotificationService).sendWarningApprovalDecisionNotification(published, operatorUser, true, true, null);
+        verify(eventPublisher).publishEvent(argThat((Object evt) ->
+            evt instanceof WarningDistributionEvent dist
+                && published.getId().equals(dist.warningId())
+                && dist.eventType() == DistributionEventType.CANCELLED
+                && dist.occurredAtUtc() != null
+        ));
     }
 
     @Test
@@ -248,5 +267,135 @@ class WarningApprovalWorkflowTest {
 
         assertThat(sql.toString())
             .contains("AND (w.status = :status OR (w.status = 'PUBLISHED' AND w.cancellation_requested = TRUE))");
+    }
+
+    @Test
+    void selfApprovalIsForbiddenEvenWhenUserHoldsBothOperatorAndApproverRoles() {
+        ServiceUser dualRoleUser = ServiceUser.builder()
+            .id(UUID.randomUUID())
+            .email("oficial.dual@shn.gob.ve")
+            .firstname("Luis")
+            .lastname("Guardia")
+            .status(UserStatus.ENABLED)
+            .service(serie.getMaritimeService())
+            .roles(Set.of(
+                ServiceUserRole.builder().serviceId(serviceId).serviceRole(ServiceRole.SERVICE_OPERATOR).build(),
+                ServiceUserRole.builder().serviceId(serviceId).serviceRole(ServiceRole.SERVICE_APPROVER).build()
+            ))
+            .build();
+
+        Warning draft = buildValidWarning(WarningStatus.DRAFT);
+        when(warningRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
+        when(warningRepository.save(any(Warning.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(proUserService.findByEmail("oficial.dual@shn.gob.ve")).thenReturn(dualRoleUser);
+
+        // Solicita aprobación con éxito, pero NO puede aprobar su propia solicitud (regla de 2 usuarios distintos)
+        warningAdminService.requestApproval(draft.getId(), "oficial.dual@shn.gob.ve");
+        assertThat(draft.getStatus()).isEqualTo(WarningStatus.PENDING_APPROVAL);
+
+        assertThatThrownBy(() -> warningAdminService.approve(draft.getId(), "oficial.dual@shn.gob.ve"))
+            .isInstanceOf(ForbiddenException.class)
+            .hasMessageContaining("different user");
+        assertThat(draft.getStatus()).isEqualTo(WarningStatus.PENDING_APPROVAL);
+
+        // Tampoco puede auto-aprobar una solicitud de cancelación iniciada por él mismo
+        Warning published = buildValidWarning(WarningStatus.PUBLISHED);
+        published.setWarningNumber(22);
+        published.setYear(2026);
+        when(warningRepository.findById(published.getId())).thenReturn(Optional.of(published));
+
+        warningAdminService.requestCancellation(published.getId(), "Fin de evento", "oficial.dual@shn.gob.ve");
+        assertThat(published.getCancellationRequested()).isTrue();
+
+        assertThatThrownBy(() -> warningAdminService.approve(published.getId(), "oficial.dual@shn.gob.ve"))
+            .isInstanceOf(ForbiddenException.class)
+            .hasMessageContaining("different user");
+        assertThat(published.getStatus()).isEqualTo(WarningStatus.PUBLISHED);
+    }
+
+    @Test
+    void approverCanInitiateCancellationRequestWhileFourEyesRuleRequiresDistinctSecondApprover() throws ServiceException {
+        ServiceUser secondApprover = ServiceUser.builder()
+            .id(UUID.randomUUID())
+            .email("aprobador2@shn.gob.ve")
+            .firstname("Elena")
+            .lastname("JefaSala")
+            .status(UserStatus.ENABLED)
+            .service(serie.getMaritimeService())
+            .roles(Set.of(ServiceUserRole.builder().serviceId(serviceId).serviceRole(ServiceRole.SERVICE_APPROVER).build()))
+            .build();
+
+        Warning published = buildValidWarning(WarningStatus.PUBLISHED);
+        published.setWarningNumber(31);
+        published.setYear(2026);
+        when(warningRepository.findById(published.getId())).thenReturn(Optional.of(published));
+        when(warningRepository.save(any(Warning.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(proUserService.findByEmail("aprobador@shn.gob.ve")).thenReturn(approverUser);
+        when(proUserService.findByEmail("aprobador2@shn.gob.ve")).thenReturn(secondApprover);
+
+        // El primer aprobador solicita la cancelacion: queda pendiente (no se cancela en 1 paso)
+        warningAdminService.requestCancellation(published.getId(), "Peligro retirado por Guardacostas", "aprobador@shn.gob.ve");
+        assertThat(published.getStatus()).isEqualTo(WarningStatus.PUBLISHED);
+        assertThat(published.getCancellationRequested()).isTrue();
+        assertThat(published.getCancellationRequestComment()).isEqualTo("Peligro retirado por Guardacostas");
+        assertThat(published.getApprovalRequestedBy()).isEqualTo(approverUser);
+
+        // El mismo aprobador NO puede otorgarse visto bueno a si mismo (regla de 4 ojos intacta)
+        assertThatThrownBy(() -> warningAdminService.approve(published.getId(), "aprobador@shn.gob.ve"))
+            .isInstanceOf(ForbiddenException.class)
+            .hasMessageContaining("different user");
+        assertThat(published.getStatus()).isEqualTo(WarningStatus.PUBLISHED);
+
+        // Un segundo aprobador distinto otorga el visto bueno y ejecuta la cancelacion
+        warningAdminService.approve(published.getId(), "aprobador2@shn.gob.ve");
+        assertThat(published.getStatus()).isEqualTo(WarningStatus.CANCELLED);
+        assertThat(published.getCancellationRequested()).isFalse();
+        assertThat(published.getApprovedBy()).isEqualTo(secondApprover);
+    }
+
+    @Test
+    void requestApprovalAndApproveRejectMissingOrBlankMandatorySpanishEvenWhenTypeDetailsPresent() throws Exception {
+        serie.setMandatoryLanguages(Set.of("es", "en"));
+        when(proUserService.findByEmail("operador@shn.gob.ve")).thenReturn(operatorUser);
+        when(proUserService.findByEmail("aprobador@shn.gob.ve")).thenReturn(approverUser);
+
+        List<Set<LocalizedText>> invalidInformationCases = List.of(
+            Set.of(LocalizedText.builder().language("en").text("Buoy adrift.").build()),
+            Set.of(
+                LocalizedText.builder().language("es").text(null).build(),
+                LocalizedText.builder().language("en").text("Buoy adrift.").build()
+            ),
+            Set.of(
+                LocalizedText.builder().language("es").text("   ").build(),
+                LocalizedText.builder().language("en").text("Buoy adrift.").build()
+            )
+        );
+
+        for (Set<LocalizedText> invalidInfo : invalidInformationCases) {
+            Warning draft = buildValidWarning(WarningStatus.DRAFT);
+            FeaturePart draftPart = draft.getFeatureParts().first();
+            draftPart.setWarningHazardTypeDetails(Set.of(WarningHazardTypeDetails.BUOY_ADRIFT));
+            draftPart.setInformation(invalidInfo);
+            when(warningRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
+
+            assertThatThrownBy(() -> warningAdminService.requestApproval(draft.getId(), "operador@shn.gob.ve"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("At least one mandatory language is missing");
+            assertThat(draft.getStatus()).isEqualTo(WarningStatus.DRAFT);
+
+            Warning pending = buildValidWarning(WarningStatus.PENDING_APPROVAL);
+            pending.setApprovalRequestedBy(operatorUser);
+            FeaturePart pendingPart = pending.getFeatureParts().first();
+            pendingPart.setWarningHazardTypeDetails(Set.of(WarningHazardTypeDetails.BUOY_ADRIFT));
+            pendingPart.setInformation(invalidInfo);
+            when(warningRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+
+            assertThatThrownBy(() -> warningAdminService.approve(pending.getId(), "aprobador@shn.gob.ve"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("At least one mandatory language is missing");
+            assertThat(pending.getStatus()).isEqualTo(WarningStatus.PENDING_APPROVAL);
+        }
+
+        verify(secomService, never()).generatePublishedExchangeSetFile(any(), any());
     }
 }

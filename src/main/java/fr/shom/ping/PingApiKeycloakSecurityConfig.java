@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -22,6 +23,7 @@ import org.springframework.core.convert.converter.Converter;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.config.ObjectPostProcessor;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -43,9 +45,13 @@ import org.springframework.security.web.authentication.Http403ForbiddenEntryPoin
 import org.springframework.security.web.authentication.session.RegisterSessionAuthenticationStrategy;
 import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.header.HeaderWriterFilter;
+import org.springframework.security.web.header.writers.CacheControlHeadersWriter;
+import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.security.web.session.HttpSessionEventPublisher;
 import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -76,7 +82,11 @@ public class PingApiKeycloakSecurityConfig {
 
     private final ProxyProperties proxyProperties;
 
-    private final Map<String, AuthenticationManager> authenticationManagers = new HashMap<>();
+    // PISAC: factoría sobreescribible en @WebMvcTest para pruebas offline sin alterar NimbusJwtDecoder en runtime
+    @FunctionalInterface
+    public interface IssuerJwtDecoderFactory {
+        JwtDecoder create(String issuer);
+    }
 
     public PingApiKeycloakSecurityConfig(SecurityProperties securityProperties, CorsProperties corsProperties,
             ProxyProperties proxyProperties) {
@@ -85,8 +95,15 @@ public class PingApiKeycloakSecurityConfig {
         this.proxyProperties = proxyProperties;
     }
 
-    private void addManager(Map<String, AuthenticationManager> authenticationManagers, String issuer) {
-        JwtAuthenticationProvider authenticationProvider = new JwtAuthenticationProvider(jwtDecoder(issuer));
+    @Bean
+    @ConditionalOnMissingBean
+    public IssuerJwtDecoderFactory issuerJwtDecoderFactory() {
+        return this::jwtDecoder;
+    }
+
+    private void addManager(Map<String, AuthenticationManager> authenticationManagers, String issuer,
+            IssuerJwtDecoderFactory jwtDecoderFactory) {
+        JwtAuthenticationProvider authenticationProvider = new JwtAuthenticationProvider(jwtDecoderFactory.create(issuer));
         authenticationProvider.setJwtAuthenticationConverter(jwtAuthenticationConverter());
         authenticationManagers.put(issuer, authenticationProvider::authenticate);
     }
@@ -135,14 +152,19 @@ public class PingApiKeycloakSecurityConfig {
      **/
 
     @Bean
-    public SecurityFilterChain resourceServerFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain resourceServerFilterChain(HttpSecurity http,
+            IssuerJwtDecoderFactory jwtDecoderFactory) throws Exception {
         // 1. REACTIVAMOS LA CONEXION A KEYCLOAK
-        List.of(issuerPingPro, issuerPingPublic).forEach(issuer -> addManager(authenticationManagers, issuer));
+        Map<String, AuthenticationManager> authenticationManagers = new HashMap<>();
+        List.of(issuerPingPro, issuerPingPublic)
+                .forEach(issuer -> addManager(authenticationManagers, issuer, jwtDecoderFactory));
 
         JwtIssuerAuthenticationManagerResolver authenticationManagerResolver = new JwtIssuerAuthenticationManagerResolver(
                 authenticationManagers::get);
 
         http.authorizeHttpRequests(authorize -> authorize
+                        // PISAC (spec-002 A.2): /internal/** nunca se expone por HTTP, aunque el controlador este habilitado
+                        .requestMatchers("/internal/**").denyAll()
                         .requestMatchers("/admin-api/**").hasAnyAuthority("functional-admin", "service-user")
                         .requestMatchers("/secured-api/**").authenticated()
                         .anyRequest().permitAll())
@@ -155,8 +177,23 @@ public class PingApiKeycloakSecurityConfig {
                 .csrf(csrf -> csrf.disable())
                 .cors(cors -> cors
                         .configurationSource(corsConfigurationSource()))
-                .headers(headers -> headers.referrerPolicy(
-                        referrer -> referrer.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.SAME_ORIGIN)))
+                // PISAC (spec-006 Etapa 3D): mitigacion oficial de CVE-2026-22732 en spring-security-web 6.4.13 (escritura
+                // eager de cabeceras antes de que controladores de streaming/descarga hagan commit de la respuesta; complementa
+                // add_header ... always en Nginx). Se excluye CacheControlHeadersWriter solo en /api/cartography/band-extents
+                // para preservar su Cache-Control publico de 5 min sin perder X-Content-Type-Options/X-Frame-Options/Referrer-Policy.
+                .headers(headers -> headers
+                        .cacheControl(cache -> cache.disable())
+                        .addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
+                                new NegatedRequestMatcher(AntPathRequestMatcher.antMatcher("/api/cartography/band-extents")),
+                                new CacheControlHeadersWriter()))
+                        .referrerPolicy(referrer -> referrer.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.SAME_ORIGIN))
+                        .withObjectPostProcessor(new ObjectPostProcessor<HeaderWriterFilter>() {
+                            @Override
+                            public <O extends HeaderWriterFilter> O postProcess(O filter) {
+                                filter.setShouldWriteHeadersEagerly(true);
+                                return filter;
+                            }
+                        }))
                 // Servidor OAuth2 activo
                 .oauth2ResourceServer(oauth2 -> oauth2.authenticationManagerResolver(authenticationManagerResolver));
 
@@ -189,8 +226,11 @@ public class PingApiKeycloakSecurityConfig {
 
     @Bean
     public WebSecurityCustomizer webSecurityCustomizer() {
+        // PISAC (spec-002 B6): /internal/** nunca puede saltarse la cadena de seguridad (denyAll) aunque se configure como ignorado
         return web -> web.ignoring().requestMatchers(
-                Arrays.stream(securityProperties.getIgnoredPaths()).map(AntPathRequestMatcher::antMatcher)
+                Arrays.stream(securityProperties.getIgnoredPaths())
+                        .filter(path -> path != null && !path.trim().startsWith("/internal"))
+                        .map(AntPathRequestMatcher::antMatcher)
                         .toArray(AntPathRequestMatcher[]::new));
     }
 

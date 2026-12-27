@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlElementWrapper;
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
+import fr.shom.ping.utils.S124FeatureCatalogue;
 import java.io.Serial;
 import java.io.Serializable;
 import java.time.LocalDate;
@@ -62,10 +63,14 @@ public abstract class AbstractS100DiscoveryMetadata implements Serializable {
     @EqualsAndHashCode
     @Builder
     @JsonInclude(NON_NULL)
-    @JsonPropertyOrder({"XC:productIdentifier", "XC:number"})
+    @JsonPropertyOrder({"XC:version", "XC:productIdentifier", "XC:number"})
     public static class XcProductSpecification implements Serializable {
         @Serial
         private static final long serialVersionUID = 6968996340480208849L;
+
+        @JacksonXmlProperty(localName = "XC:version")
+        @Builder.Default
+        private String version = S124FeatureCatalogue.PRODUCT_EDITION;
 
         @JacksonXmlProperty(localName = "XC:productIdentifier")
         @Builder.Default

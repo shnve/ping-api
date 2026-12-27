@@ -46,7 +46,6 @@ public final class ZipUtil {
             while ((length = fis.read(bytes)) >= 0) {
                 zipOut.write(bytes, 0, length);
             }
-            fis.close();
             zipOut.closeEntry();
         } catch (IOException e) {
             log.error("Failed to read file {}", generatedFile.getAbsolutePath());
@@ -67,7 +66,8 @@ public final class ZipUtil {
     }
 
     public static void zipDirectory(String directoryPathname, String outputZipFileLocation, String baseDirName) throws ServiceException {
-        try (ZipOutputStream zipOut = new ZipOutputStream(new FileOutputStream(outputZipFileLocation))) {
+        try (FileOutputStream fos = new FileOutputStream(outputZipFileLocation);
+             ZipOutputStream zipOut = new ZipOutputStream(fos)) {
             addDirToBaseDirByRelativePath(new File(directoryPathname), zipOut, baseDirName);
             zipOut.finish();
         } catch (Exception exception) {

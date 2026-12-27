@@ -21,15 +21,18 @@ import fr.shom.ping.model.dto.WarningAdminDetailDto;
 import fr.shom.ping.model.dto.WarningAdminEditDto;
 import fr.shom.ping.model.dto.WarningAdminTableDto;
 import fr.shom.ping.model.dto.WarningCreateDto;
+import fr.shom.ping.model.dto.WarningDistributionEvent;
 import fr.shom.ping.model.dto.WarningMaritimeEntityReferenceDto;
 import fr.shom.ping.model.dto.WarningReferenceAsPublicReferenceDto;
 import fr.shom.ping.model.dto.WarningReferenceDto;
 import fr.shom.ping.model.dto.WarningUpdateDto;
 import fr.shom.ping.model.dto.WarningUpdatePublishedDto;
 import fr.shom.ping.model.enums.DiffusionNavtexEmergencyLevel;
+import fr.shom.ping.model.enums.DistributionEventType;
 import fr.shom.ping.model.enums.S124v2OhiWarningType;
 import fr.shom.ping.model.enums.WarningReferenceCategoryEnum;
 import fr.shom.ping.model.enums.WarningStatus;
+import fr.shom.ping.model.enums.WarningType;
 import fr.shom.ping.model.mapper.WarningCreateDtoToWarningMapper;
 import fr.shom.ping.model.mapper.WarningToWarningAdminDetailDtoMapper;
 import fr.shom.ping.model.predicate.WarningAdminSearchCriteria;
@@ -51,9 +54,9 @@ import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.ObjectUtils;
@@ -67,6 +70,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.SortedSet;
@@ -175,6 +179,8 @@ public class WarningAdminService {
     private final AttachmentRepository attachmentRepository;
 
     private final PingProperties pingProperties;
+
+    private final ApplicationEventPublisher eventPublisher;
 
 
     /**
@@ -1017,6 +1023,10 @@ public class WarningAdminService {
         Warning warning = repository.findById(id).orElseThrow(NotFoundException::new);
         Serie serie = warning.getSerie();
         ServiceUser approver = checkAndGetApprover(username, serie);
+        if (warning.getApprovalRequestedBy() != null
+            && Objects.equals(approver.getId(), warning.getApprovalRequestedBy().getId())) {
+            throw new ForbiddenException("Approver must be a different user than the approval requester");
+        }
         ServiceUser requester = warning.getApprovalRequestedBy() instanceof ServiceUser su ? su : null;
 
         if (warning.getStatus() == PENDING_APPROVAL) {
@@ -1053,6 +1063,10 @@ public class WarningAdminService {
         Warning warning = repository.findById(id).orElseThrow(NotFoundException::new);
         Serie serie = warning.getSerie();
         ServiceUser approver = checkAndGetApprover(username, serie);
+        if (warning.getApprovalRequestedBy() != null
+            && Objects.equals(approver.getId(), warning.getApprovalRequestedBy().getId())) {
+            throw new ForbiddenException("Approver must be a different user than the approval requester");
+        }
         ServiceUser requester = warning.getApprovalRequestedBy() instanceof ServiceUser su ? su : null;
         String sanitizedComment = comment.trim();
         Instant now = now();
@@ -1101,12 +1115,9 @@ public class WarningAdminService {
             throw new BadRequestException(FEATURE_PART_EXCEPTION);
         }
 
-        if (isNotEmpty(warning.getFeatureParts())) {
-            boolean atLeastOneMandatoryLanguageIsMissing = checkIfAtLeastOneMandatoryLanguageIsMissing(warning);
-
-            if (atLeastOneMandatoryLanguageIsMissing) {
-                throw new BadRequestException("At least one mandatory language is missing");
-            }
+        // PISAC: rechazar con HTTP 400 si falta texto real (null, vacío o solo espacios) en algún idioma obligatorio de la serie
+        if (checkIfAtLeastOneMandatoryLanguageIsMissing(warning, serie)) {
+            throw new BadRequestException("At least one mandatory language is missing");
         }
 
         if (isEmpty(warning.getGeneralAreas())) {
@@ -1115,6 +1126,14 @@ public class WarningAdminService {
 
         if (!NavtexUtil.isConfigValid(warning.getNavtexConfig(), serie.getNavtexSource())) {
             throw new BadRequestException("Warning should have valid NAVTEX configuration");
+        }
+
+        if (serie.getType() != null && warning.getWarningHazardTypeGeneral() != null) {
+            try {
+                WarningType.fromSerieTypeAndWarningHazardTypeGeneral(serie.getType(), warning.getWarningHazardTypeGeneral());
+            } catch (IllegalArgumentException e) {
+                throw new BadRequestException("Incompatible SerieType and WarningHazardTypeGeneral");
+            }
         }
     }
 
@@ -1174,9 +1193,14 @@ public class WarningAdminService {
         cancelAutomaticallyWarningsInvalidatedByPublishedWarning(warning);
 
         sseNotificationService.sendWarningNotification(warning);
+        publishDistributionEvent(warning.getId(), DistributionEventType.PUBLISHED);
     }
 
-    @Async
+    /**
+     * PISAC (spec-009 M-3): generacion sincrona obligatoria antes del COMMIT de publicacion.
+     * La escritura y promocion atomica (ATOMIC_MOVE) de 124VE00*.ZIP debe concluir antes del COMMIT para que
+     * el listener AFTER_COMMIT de distribucion por correo y /api/warnings/{id}/s124 encuentren siempre el paquete.
+     */
     public void generateExchangeSet(Warning warning) {
         if (!checkWarningS124Capability(warning)) {
             return;
@@ -1230,6 +1254,7 @@ public class WarningAdminService {
                 } catch (IOException e) {
                     log.error("Failed to generate NAVTEX cancellation file", e);
                 }
+                publishDistributionEvent(cancelledWarning.getId(), DistributionEventType.CANCELLED);
             });
         }
     }
@@ -1264,6 +1289,27 @@ public class WarningAdminService {
         return proUser;
     }
 
+    // PISAC: tanto operadores/administradores como aprobadores del organismo pueden solicitar la cancelacion
+    // de una advertencia o aviso vigente; la ejecucion efectiva siempre exige visto bueno de un segundo
+    // SERVICE_APPROVER distinto (regla estricta de 4 ojos en approve()).
+    private ProUser checkAndGetCancellationRequester(String username, Serie serie) {
+        ProUser proUser = proUserService.findByEmail(username);
+
+        if (proUser == null) {
+            throw new ForbiddenException();
+        }
+
+        if (proUser instanceof ServiceUser serviceUser) {
+            UUID serviceId = serie.getMaritimeService().getId();
+            if (serviceUser.getRoles().stream()
+                .noneMatch(role -> role.getServiceId().equals(serviceId) &&
+                    asList(SERVICE_ADMIN, SERVICE_OPERATOR, SERVICE_APPROVER).contains(role.getServiceRole()))) {
+                throw new ForbiddenException("User has no mandatory role for serviceId " + serviceId);
+            }
+        }
+        return proUser;
+    }
+
     private ServiceUser checkAndGetApprover(String username, Serie serie) {
         ProUser proUser = proUserService.findByEmail(username);
         if (proUser == null || proUser.getStatus() != ENABLED || !(proUser instanceof ServiceUser serviceUser)) {
@@ -1288,7 +1334,7 @@ public class WarningAdminService {
     public UUID requestCancellation(UUID id, String comment, String username) {
         final Warning warning = repository.findById(id).orElseThrow(NotFoundException::new);
         final Serie serie = warning.getSerie();
-        ProUser proUser = checkAndGetProUser(username, serie);
+        ProUser proUser = checkAndGetCancellationRequester(username, serie);
         if (proUser.getStatus() != ENABLED) {
             throw new ForbiddenException("Current user is not enabled");
         }
@@ -1333,6 +1379,7 @@ public class WarningAdminService {
             throw new ServiceException("Failed to generate NAVTEX cancellation file", e);
         }
 
+        publishDistributionEvent(savedWarning.getId(), DistributionEventType.CANCELLED);
         return savedWarning;
     }
 
@@ -1350,6 +1397,14 @@ public class WarningAdminService {
         } catch (IOException e) {
             throw new ServiceException("Failed to generate NAVTEX cancellation file", e);
         }
+        publishDistributionEvent(warning.getId(), DistributionEventType.CANCELLED);
+    }
+
+    private void publishDistributionEvent(UUID warningId, DistributionEventType eventType) {
+        if (eventPublisher == null || warningId == null) {
+            return;
+        }
+        eventPublisher.publishEvent(new WarningDistributionEvent(warningId, eventType, now()));
     }
 
     public void generateNavtexCancellationFile(Warning warning) throws IOException {

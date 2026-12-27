@@ -9,6 +9,7 @@ import fr.shom.ping.model.dto.S100DatasetDiscoveryMetadata;
 import fr.shom.ping.model.dto.S100ExchangeCatalog;
 import fr.shom.ping.model.dto.S100SECertificate;
 import fr.shom.ping.model.dto.S100SESchemeAdministrator;
+import fr.shom.ping.model.dto.S100StandaloneDigitalSignature;
 import fr.shom.ping.model.dto.XcCertificates;
 import fr.shom.ping.model.dto.XcDatasetDiscoveryMetadata;
 import fr.shom.ping.model.dto.XcDigitalSignatureValue;
@@ -37,6 +38,7 @@ public final class S100Util {
     private static final XmlMapper XML_MAPPER;
     private static final String OWNER = "owner";
     public static final String ID_DIGITAL_SIGNATURE = "sig1";
+    public static final String ID_CATALOG_DIGITAL_SIGNATURE = "catalog";
     public static final String CIT_ONLINE_FUNCTION_CODELIST = "http://standards.iso.org/iso/19115/resources/Codelists/cat/codelists.xml#CI_OnLineFunctionCode";
 
     static {
@@ -48,55 +50,77 @@ public final class S100Util {
     }
 
     public void generateCatalogExchangeSetFile(File targetFile, String shomAlias, String shomCertificate, String caAlias, String caCertificate,
-        LocalDate issueDate, List<String> datasetFilenameList, String datasetSignature, PingProperties.ShomOrganizationInfo shomOrganizationInfo) throws ServiceException {
-        final S100ExchangeCatalog s100ExchangeCatalog = buildExchangeCatalog(shomAlias, shomCertificate, caAlias, caCertificate, issueDate, datasetSignature,
+        LocalDate issueDate, List<String> datasetFilenameList, String datasetSignatureBase64, PingProperties.ShomOrganizationInfo shomOrganizationInfo) throws ServiceException {
+        final S100ExchangeCatalog s100ExchangeCatalog = buildExchangeCatalog(shomAlias, shomCertificate, caAlias, caCertificate, issueDate, datasetSignatureBase64,
             datasetFilenameList, shomOrganizationInfo);
         writeCatalogFile(s100ExchangeCatalog, targetFile.getPath());
     }
 
+    public void generateCatalogStandaloneSignatureFile(File targetFile, String signedFilename, String shomAlias, String shomCertificate,
+        String caAlias, String caCertificate, String catalogSignatureBase64) throws ServiceException {
+        final S100StandaloneDigitalSignature standaloneSignature = S100StandaloneDigitalSignature.builder()
+            .filename(signedFilename)
+            .certificates(buildCertificates(shomAlias, shomCertificate, caAlias, caCertificate))
+            .digitalSignature(
+                XcDigitalSignatureValue.S100SEDigitalSignature.builder()
+                    .id(ID_CATALOG_DIGITAL_SIGNATURE)
+                    .certificateRef(shomAlias)
+                    .value(catalogSignatureBase64)
+                    .build()
+            )
+            .build();
+        writeXmlObjectFile(standaloneSignature, targetFile.getPath());
+    }
+
     public void writeCatalogFile(S100ExchangeCatalog catalog, String filePath) throws ServiceException {
+        writeXmlObjectFile(catalog, filePath);
+    }
+
+    private void writeXmlObjectFile(Object xmlRootObject, String filePath) throws ServiceException {
         try (FileOutputStream fos = new FileOutputStream(Path.of(FilenameUtils.getFullPath(filePath), FilenameUtils.getName(filePath)).toString())) {
-            fos.write(prettyPrintByTransformer(XML_MAPPER.writeValueAsString(catalog), 4, false).getBytes());
+            fos.write(prettyPrintByTransformer(XML_MAPPER.writeValueAsString(xmlRootObject), 4, false).getBytes(StandardCharsets.UTF_8));
         } catch (IOException | XmlException exception) {
-            throw new ServiceException("Failed to create catalog file " + filePath, exception);
+            throw new ServiceException("Failed to create XML file " + filePath, exception);
         }
     }
 
-    public S100ExchangeCatalog buildExchangeCatalog(String shomAlias, String shomCertificate, String caAlias, String caCertificate, LocalDate issueDate,
-        String datasetSignature, List<String> datasetFilenameList, PingProperties.ShomOrganizationInfo shomOrganizationInfo) {
-        return S100ExchangeCatalog.builder()
-            .certificates(
-                XcCertificates.builder()
-                    .schemeAdministrator(
-                        S100SESchemeAdministrator.builder()
-                            .id(SCHEME_ADMINISTRATOR)
-                            .build()
-                    )
-                    .certificates(List.of(
-                        S100SECertificate.builder()
-                            .id(shomAlias)
-                            .issuer(SCHEME_ADMINISTRATOR)
-                            .value(shomCertificate)
-                            .build(),
-                        S100SECertificate.builder()
-                            .id(caAlias)
-                            .issuer(SCHEME_ADMINISTRATOR)
-                            .value(caCertificate)
-                            .build()
-                    ))
+    public XcCertificates buildCertificates(String shomAlias, String shomCertificate, String caAlias, String caCertificate) {
+        return XcCertificates.builder()
+            .schemeAdministrator(
+                S100SESchemeAdministrator.builder()
+                    .id(SCHEME_ADMINISTRATOR)
                     .build()
             )
+            .certificates(List.of(
+                S100SECertificate.builder()
+                    .id(shomAlias)
+                    .issuer(caAlias)
+                    .value(shomCertificate)
+                    .build(),
+                S100SECertificate.builder()
+                    .id(caAlias)
+                    .issuer(SCHEME_ADMINISTRATOR)
+                    .value(caCertificate)
+                    .build()
+            ))
+            .build();
+    }
+
+    public S100ExchangeCatalog buildExchangeCatalog(String shomAlias, String shomCertificate, String caAlias, String caCertificate, LocalDate issueDate,
+        String datasetSignatureBase64, List<String> datasetFilenameList, PingProperties.ShomOrganizationInfo shomOrganizationInfo) {
+        return S100ExchangeCatalog.builder()
+            .certificates(buildCertificates(shomAlias, shomCertificate, caAlias, caCertificate))
             .datasetDiscoveryMetadata(
                 XcDatasetDiscoveryMetadata.builder()
                     .datasetDiscoveryMetadata(buildDatasetDiscoveryMetadataList(datasetFilenameList, issueDate, shomOrganizationInfo, shomAlias,
-                        datasetSignature))
+                        datasetSignatureBase64))
                     .build()
             )
             .build();
     }
 
     public static List<S100DatasetDiscoveryMetadata> buildDatasetDiscoveryMetadataList(List<String> datasetFilenameList, LocalDate issueDate,
-        PingProperties.ShomOrganizationInfo shomOrganizationInfo, String shomAlias, String datasetSignature) {
+        PingProperties.ShomOrganizationInfo shomOrganizationInfo, String shomAlias, String datasetSignatureBase64) {
         final List<S100DatasetDiscoveryMetadata> result = new ArrayList<>();
         datasetFilenameList.forEach(datasetFilename ->
             result.add(
@@ -109,7 +133,7 @@ public final class S100Util {
                                 XcDigitalSignatureValue.S100SEDigitalSignature.builder()
                                     .certificateRef(shomAlias)
                                     .id(ID_DIGITAL_SIGNATURE)
-                                    .value(Base64.getEncoder().encodeToString(datasetSignature.getBytes(StandardCharsets.UTF_8)))
+                                    .value(datasetSignatureBase64)
                                     .build()
                             )
                             .build()

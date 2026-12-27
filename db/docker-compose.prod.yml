@@ -13,6 +13,10 @@
 #
 # Paso 2 (14-nov-2026): PostgreSQL ajustado a 64 GB / HDD (mem_limit 24g), GeoServer con heap fijo de 10 GB
 # (mem_limit 14g), límites de Kafka (2g), ZooKeeper (1g) y GDAL (4g, 16 núcleos).
+#
+# PISAC (spec-006 V11-18, 20-dic-2026): toda imagen fijada como etiqueta exacta + digest @sha256 (valores verificados
+# en 182/183, spec-006 §5.2). Prohibidos :latest / *-latest. Mailpit (solo desarrollo) retirado de este archivo:
+# producción usa mail.shn.gob.ve:465. Tras actualizar: docker compose -f docker-compose.prod.yml up -d --remove-orphans
 # =============================================================================================
 
 x-logging: &logging
@@ -60,7 +64,8 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
   geoserver:
-    image: kartoza/geoserver:latest
+    # PISAC (spec-006 DA-5): GeoServer 3.0.2 (gs-main-3.0.2.jar) con Temurin 21.0.13.1, digest en ejecución en 183
+    image: kartoza/geoserver:3.0.2@sha256:cf408abf5acff0deee0f3e583d25482b2f1d3165db759d3621ff0132df7b93ae
     container_name: geoserver_local
     restart: unless-stopped
     <<: *logging
@@ -74,13 +79,15 @@ services:
       - INITIAL_MEMORY=10G
       - MAXIMUM_MEMORY=10G
       - CORS_ENABLED=true
-      # Mitigacion CVE-2026-114938 (Java4Shell) mientras OpenJDK del contenedor sea < 21.0.13.1
+      # Mitigacion CVE-2026-114938 (Java4Shell). PISAC (spec-006 CA-C5): la imagen fijada ya trae JDK 21.0.13.1;
+      # se conserva el flag como defensa en profundidad hasta cerrar la validación en 182/183.
       - ADDITIONAL_JAVA_STARTUP_OPTIONS=-XX:-UseBASE64Intrinsics
     volumes:
       - geoserver_data:/opt/geoserver/data_dir
       - "./geotiff:/mnt/geotiff"
   gdal_worker:
-    image: ghcr.io/osgeo/gdal:ubuntu-full-latest
+    # PISAC (spec-006 DA-6): paridad con GDAL 3.8.4 nativo de 183 (misma imagen que ping.cartography.docker-image)
+    image: ghcr.io/osgeo/gdal:ubuntu-full-3.8.4@sha256:4826cdfe7c9b3412c40f40a752d3d83e6a1712c3ea49c75639ed1b7dbab5c64a
     container_name: gdal_s100_transcoder
     <<: *logging
     # Paso 2: la conversión de cartografía no debe acaparar la CPU ni la memoria del servidor
@@ -96,7 +103,8 @@ services:
       - "./import_pdf_to_cog.sh:/import_pdf_to_cog.sh"
     command: /bin/bash /import_pdf_to_cog.sh
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.0
+    # PISAC (spec-006 DA-7): último parche 26.8.x con OpenJDK 21.0.13.1 (Red Hat)
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406
     container_name: ping_keycloak
     restart: unless-stopped
     <<: *logging
@@ -111,19 +119,23 @@ services:
       - KC_PROXY_HEADERS=xforwarded
       # PISAC: URL del portal para el enlace «Volver al portal» del tema de inicio de sesión
       - PISAC_PORTAL_URL=${PING_PORTAL_URL:-http://localhost:4200}
-      # Mitigacion CVE-2026-114938 (Java4Shell) mientras OpenJDK del contenedor sea < 21.0.13.1
+      # Mitigacion CVE-2026-114938 (Java4Shell). PISAC (spec-006 CA-C5): 26.8.2 ya trae JDK 21.0.13.1;
+      # se conserva el flag como defensa en profundidad hasta cerrar la validación en 182/183.
       - JAVA_OPTS_APPEND=-XX:-UseBASE64Intrinsics
     ports:
       - "127.0.0.1:8180:8080"
     volumes:
       - keycloak_data:/opt/keycloak/data
       - ./keycloak-themes:/opt/keycloak/themes
+      # PISAC (spec-006 D-7/DA-9): lista negra de contraseñas en solo lectura (sobrevive a la recreación del contenedor;
+      # keycloak-seguridad-sesion.sh detecta el montaje y omite docker cp)
+      - ./keycloak-password-blacklist.txt:/opt/keycloak/data/password-blacklists/pisac-blacklist.txt:ro
     # PISAC: modo desarrollo. Para produccion (HTTPS, hostname fijo, PostgreSQL) usar ademas
     # docker-compose.keycloak-prod.yml tras la migracion descrita en Guia_Despliegue_PISAC.md 2.5
     command: start-dev
 
   zookeeper:
-    image: confluentinc/cp-zookeeper:7.3.2
+    image: confluentinc/cp-zookeeper:7.3.2@sha256:5971e800825ce61670124ff8c23f99ce42d95f6592bad4e9a9a77063f7a58af2
     container_name: zookeeper
     restart: unless-stopped
     <<: *logging
@@ -135,7 +147,7 @@ services:
       - "127.0.0.1:2181:2181"
 
   kafka:
-    image: confluentinc/cp-kafka:7.3.2
+    image: confluentinc/cp-kafka:7.3.2@sha256:724faab73e5a5d18a83f1f015a52dde0dfac32851dec62c5f0006d6125d45b99
     container_name: kafka
     restart: unless-stopped
     <<: *logging
@@ -153,21 +165,12 @@ services:
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
 
-  mailpit:
-    image: axllent/mailpit:latest
-    container_name: ping-mailpit
-    restart: unless-stopped
-    <<: *logging
-    ports:
-      - "127.0.0.1:8025:8025"
-      - "127.0.0.1:1025:1025"
-
   # PISAC (18-nov-2026): traducción propuesta (es<->en) del campo «Información» de advertencias y regulaciones.
   # Software libre (AGPL-3.0), sin costo por uso. Solo escucha en 127.0.0.1; el texto no sale del servidor.
   # Los modelos (unos 200 MB) se descargan la primera vez que arranca y quedan en el volumen libretranslate_models.
   # Medido el 18-nov en desarrollo: 19 GB usados de 64, 44 GB disponibles; 2 GB más no afectan a mapa ni avisos.
   libretranslate:
-    image: libretranslate/libretranslate:v1.9.6
+    image: libretranslate/libretranslate:v1.9.6@sha256:1de2d7056bb8ad607a412f4563d9abe324ff632b43b5be9428bcc8e213aebb32
     container_name: ping_libretranslate
     restart: unless-stopped
     <<: *logging

@@ -1,5 +1,6 @@
 package fr.shom.ping.service.email;
 
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
@@ -100,10 +101,20 @@ public class PisacEmailTemplate {
      * @param withLogo    {@code true} si el mensaje lleva el logo adjunto en línea ({@link #LOGO_CID})
      */
     public String renderHtml(String subject, String safeContent, boolean withLogo) {
+        return renderHtml(subject, safeContent, withLogo, Locale.of("es"));
+    }
+
+    /**
+     * Documento HTML completo con soporte de idioma para el pie institucional SOLAS (espanol por defecto o ingles
+     * para distribucion automatica internacional — spec-009 D-1, conservando el encabezado institucional PISAC).
+     */
+    public String renderHtml(String subject, String safeContent, boolean withLogo, Locale locale) {
+        final boolean english = isEnglishLocale(locale);
+        final String langAttr = english ? "en" : "es";
         final String title = StringEscapeUtils.escapeHtml4(StringUtils.defaultIfBlank(subject, "PISAC"));
         final StringBuilder html = new StringBuilder(8192);
         html.append("<!DOCTYPE html>").append(LAYOUT_MARKER)
-            .append("<html lang=\"es\"><head><meta charset=\"utf-8\">")
+            .append("<html lang=\"").append(langAttr).append("\"><head><meta charset=\"utf-8\">")
             .append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">")
             .append("<meta name=\"x-apple-disable-message-reformatting\">")
             .append("<title>").append(title).append("</title></head>")
@@ -127,7 +138,11 @@ public class PisacEmailTemplate {
             .append(safeContent)
             .append("</td></tr>");
 
-        appendFooter(html);
+        if (english) {
+            appendFooterEnglish(html);
+        } else {
+            appendFooter(html);
+        }
 
         html.append("</table></td></tr></table></body></html>");
         return html.toString();
@@ -137,19 +152,41 @@ public class PisacEmailTemplate {
      * Versión de texto plano del mismo mensaje (para clientes sin HTML y filtros antispam).
      */
     public String renderText(String subject, String safeContent) {
+        return renderText(subject, safeContent, Locale.of("es"));
+    }
+
+    public String renderText(String subject, String safeContent, Locale locale) {
+        final boolean english = isEnglishLocale(locale);
         final Document doc = Jsoup.parseBodyFragment(StringUtils.defaultString(safeContent));
         final StringBuilder text = new StringBuilder();
         text.append(StringUtils.defaultIfBlank(subject, "PISAC")).append("\n\n");
         appendText(doc.body(), text);
-        text.append("\n\n--\n")
-            .append("PISAC - Plataforma de Información de Seguridad Acuática\n")
-            .append("Servicio de Hidrografía, Oceanografía, Meteorología y Cartografiado Náutico (SHOMAR - Venezuela)\n\n")
-            .append("La plataforma PISAC está implementada únicamente para las aguas jurisdiccionales de la República Bolivariana de Venezuela.\n")
-            .append("La disponibilidad de las advertencias de navegación en esta plataforma no exime a los capitanes de la obligación de recibir en el mar ")
-            .append("las advertencias de navegación a través de los sistemas de difusión oficiales, de conformidad con las disposiciones del Convenio SOLAS.\n")
-            .append("La plataforma PISAC presenta una selección de decretos marítimos. Para mayor información consultar las publicaciones de las organismos competentes.\n\n")
-            .append("No responda ni reenvíe correos a esta cuenta: es una cuenta no monitoreada. Consultas: ").append(CONTACT_EMAIL).append('\n');
+        if (english) {
+            text.append("\n\n--\n")
+                .append("PISAC - Aquatic Safety Information Platform\n")
+                .append("Hydrography, Oceanography, Meteorology and Nautical Charting Service (SHOMAR - Venezuela)\n\n")
+                .append("The PISAC platform is implemented exclusively for the jurisdictional waters of the Bolivarian Republic of Venezuela.\n")
+                .append("The availability of navigational warnings on this platform does not relieve Masters of their obligation to receive ")
+                .append("navigational warnings at sea through official broadcast systems, in accordance with the provisions of the SOLAS Convention.\n")
+                .append("The PISAC platform presents a selection of maritime regulations. For further information, please consult the official publications ")
+                .append("of the competent authorities.\n\n")
+                .append("Please do not reply to or forward emails to this address: this is an unmonitored mailbox. Inquiries: ")
+                .append(CONTACT_EMAIL).append('\n');
+        } else {
+            text.append("\n\n--\n")
+                .append("PISAC - Plataforma de Información de Seguridad Acuática\n")
+                .append("Servicio de Hidrografía, Oceanografía, Meteorología y Cartografiado Náutico (SHOMAR - Venezuela)\n\n")
+                .append("La plataforma PISAC está implementada únicamente para las aguas jurisdiccionales de la República Bolivariana de Venezuela.\n")
+                .append("La disponibilidad de las advertencias de navegación en esta plataforma no exime a los capitanes de la obligación de recibir en el mar ")
+                .append("las advertencias de navegación a través de los sistemas de difusión oficiales, de conformidad con las disposiciones del Convenio SOLAS.\n")
+                .append("La plataforma PISAC presenta una selección de decretos marítimos. Para mayor información consultar las publicaciones de las organismos competentes.\n\n")
+                .append("No responda ni reenvíe correos a esta cuenta: es una cuenta no monitoreada. Consultas: ").append(CONTACT_EMAIL).append('\n');
+        }
         return text.toString().replaceAll("\n{3,}", "\n\n");
+    }
+
+    private static boolean isEnglishLocale(Locale locale) {
+        return locale != null && "en".equalsIgnoreCase(locale.getLanguage());
     }
 
     private void appendText(Node node, StringBuilder out) {
@@ -230,6 +267,32 @@ public class PisacEmailTemplate {
             .append("<tr><td align=\"center\" style=\"padding:10px 24px;background-color:").append(NAVY_DEEP)
             .append(";font-family:").append(FONT).append(";font-size:11px;line-height:1.4;color:#DCE5F0;\">")
             .append("PISAC &middot; SHOMAR Venezuela &middot; Correo autom&aacute;tico")
+            .append("</td></tr>");
+    }
+
+    private void appendFooterEnglish(StringBuilder html) {
+        html.append("<tr><td style=\"padding:24px 32px;background-color:#F8FAFC;border-top:1px solid ").append(BORDER)
+            .append(";font-family:").append(FONT).append(";font-size:12px;line-height:1.5;color:").append(MUTED).append(";\">")
+            .append("<p style=\"margin:0 0 12px 0;font-size:13px;line-height:1.45;color:").append(NAVY).append(";\">")
+            .append("<strong>Sincerely,<br>PISAC - Aquatic Safety Information Platform</strong><br>")
+            .append("<span style=\"color:").append(MUTED).append(";\">Hydrography, Oceanography, Meteorology and ")
+            .append("Nautical Charting Service (SHOMAR - Venezuela)</span></p>")
+            .append("<p style=\"margin:0 0 8px 0;font-size:11px;color:").append(SUBTLE).append(";\">")
+            .append("The PISAC platform is implemented exclusively for the jurisdictional waters of the Bolivarian Republic of Venezuela.</p>")
+            .append("<p style=\"margin:0 0 8px 0;font-size:11px;color:").append(SUBTLE).append(";\">")
+            .append("The availability of navigational warnings on this platform does not relieve Masters of their obligation to receive ")
+            .append("navigational warnings at sea through official broadcast systems, in accordance with the provisions of the SOLAS Convention.</p>")
+            .append("<p style=\"margin:0 0 12px 0;font-size:11px;color:").append(SUBTLE).append(";\">")
+            .append("The PISAC platform presents a selection of maritime regulations. For further information, please consult the official ")
+            .append("publications of the competent authorities.</p>")
+            .append("<p style=\"margin:0;padding-top:10px;border-top:1px dashed #CBD5E1;font-size:11px;color:").append(SUBTLE).append(";\">")
+            .append("Please do not reply to or forward emails to this address: this is an unmonitored mailbox. ")
+            .append("For any inquiries, please write to <a href=\"mailto:").append(CONTACT_EMAIL).append("\" style=\"color:").append(LINK)
+            .append(";font-weight:600;text-decoration:none;\">").append(CONTACT_EMAIL).append("</a>.</p>")
+            .append("</td></tr>")
+            .append("<tr><td align=\"center\" style=\"padding:10px 24px;background-color:").append(NAVY_DEEP)
+            .append(";font-family:").append(FONT).append(";font-size:11px;line-height:1.4;color:#DCE5F0;\">")
+            .append("PISAC &middot; SHOMAR Venezuela &middot; Automated Notification")
             .append("</td></tr>");
     }
 }

@@ -48,6 +48,10 @@ public class KafkaConsumerConfig {
         Map<String, Object> props = new HashMap<>();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, properties.getBootstrapAddress());
         props.put(ConsumerConfig.GROUP_ID_CONFIG, properties.getGroupId());
+        // PISAC (spec-002 V11-12): lotes pequenos para no exceder max.poll.interval.ms si el SMTP reintenta
+        props.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, 5);
+        // PISAC (spec-002 M2): holgura para 5 correos con reintentos SMTP (hasta ~127 s cada uno) antes de un rebalance
+        props.put(ConsumerConfig.MAX_POLL_INTERVAL_MS_CONFIG, 900000);
         return new DefaultKafkaConsumerFactory<>(props, new StringDeserializer(), new JsonDeserializer<>(EmailToSend.class, false));
     }
 

@@ -2,3 +2,16 @@
 *.service text eol=lf
 *.timer text eol=lf
 *.conf.example text eol=lf
+db/servidor/*.conf text eol=lf
+.gitattributes text eol=lf
+.env.example text eol=lf
+.github/workflows/*.yml text eol=lf
+db/keycloak-password-blacklist.txt text eol=lf
+db/docker-compose.prod.yml text eol=lf
+db/docker-compose.keycloak-prod.yml text eol=lf
+db/keycloak-themes/**/*.properties text eol=lf
+db/keycloak-themes/**/*.ftl text eol=lf
+db/keycloak-themes/**/*.css text eol=lf
+src/main/resources/db/schemes/db.schemes-shn-*.xml text eol=lf
+src/main/resources/db/schemes/db.schemes-shomar-*.xml text eol=lf
+src/main/resources/db/schemes/db.schemes.xml text eol=lf
